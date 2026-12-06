@@ -1,0 +1,17 @@
+{
+  "name": "World of Workout",
+  "short_name": "WoW Workout",
+  "description": "Gamified progressive overload workout tracker and Melvor-style idle RPG.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b0e14",
+  "theme_color": "#d4af37",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
