@@ -17,7 +17,7 @@ export const DUNGEONS = [
     ],
     rewards: {
       gold: [35, 60], charXp: 85,
-      guaranteed: { strange_dust: 2, raid_key: 1 },
+      guaranteed: { strange_dust: 2, linen_cloth: 4, raid_key: 1 },
       dropTable: [
         { itemId: 'copper_ore', qty: 4, chance: 0.6 },
         { itemId: 'peacebloom', qty: 4, chance: 0.5 },
@@ -55,10 +55,11 @@ export const DUNGEONS = [
     ],
     rewards: {
       gold: [75, 115], charXp: 155,
-      guaranteed: { strange_dust: 3, lesser_magic_essence: 1, raid_key: 1 },
+      guaranteed: { strange_dust: 3, lesser_magic_essence: 1, wool_cloth: 4, raid_key: 1 },
       dropTable: [
         { itemId: 'cruel_barb', qty: 1, chance: 0.3 },
         { itemId: 'tunic_westfall', qty: 1, chance: 0.28 },
+        { itemId: 'linen_cloth', qty: 5, chance: 0.65 },
         { itemId: 'tin_ore', qty: 4, chance: 0.55 },
       ],
     },
@@ -130,7 +131,7 @@ export const DUNGEONS = [
     ],
     rewards: {
       gold: [230, 325], charXp: 390,
-      guaranteed: { vision_dust: 4, greater_mystic_essence: 2, raid_key: 1 },
+      guaranteed: { vision_dust: 4, greater_mystic_essence: 2, silk_cloth: 6, raid_key: 1 },
       dropTable: [
         { itemId: 'herods_shoulder', qty: 1, chance: 0.28 },
         { itemId: 'ravager_axe', qty: 1, chance: 0.26 },
@@ -185,7 +186,7 @@ export const DUNGEONS = [
     ],
     rewards: {
       gold: [365, 510], charXp: 580,
-      guaranteed: { illusion_dust: 3, large_brilliant_shard: 1, raid_key: 1 },
+      guaranteed: { illusion_dust: 3, large_brilliant_shard: 1, mageweave_cloth: 6, raid_key: 1 },
       dropTable: [
         { itemId: 'sungrass', qty: 5, chance: 0.55 },
         { itemId: 'thick_leather', qty: 6, chance: 0.55 },
@@ -301,11 +302,12 @@ export const DUNGEONS = [
     ],
     rewards: {
       gold: [820, 1140], charXp: 1250,
-      guaranteed: { illusion_dust: 8, greater_eternal_essence: 3, large_brilliant_shard: 3, righteous_orb: 1, raid_key: 2 },
+      guaranteed: { illusion_dust: 8, greater_eternal_essence: 3, large_brilliant_shard: 3, righteous_orb: 1, runecloth: 8, raid_key: 2 },
       dropTable: [
         { itemId: 'mask_unforgiven', qty: 1, chance: 0.28 },
         { itemId: 'cape_black_baron', qty: 1, chance: 0.28 },
         { itemId: 'mark_fordring', qty: 1, chance: 0.25 },
+        { itemId: 'felcloth', qty: 2, chance: 0.35 },
       ],
     },
   },
@@ -563,4 +565,132 @@ export function isRaidUnlocked(state, raid) {
     }
   }
   return { unlocked: true, reason: '' };
+}
+
+// === OUTDOOR CLASSIC QUESTING ZONES (Idle Mob Farming: Cloths, Meats, Random Drops & Much Reduced XP!) ===
+export const QUESTING_ZONES = [
+  {
+    id: 'elwynn_durotar',
+    name: 'Elwynn Forest / Durotar',
+    levelRange: '1–10',
+    minLevel: 1,
+    art: `${WH}/inv_misc_head_boar_01.jpg`,
+    desc: 'Starter outdoor zones. Farm Defias Thugs, Kobolds & Boars for Linen Cloth and Boar Meat.',
+    mobs: [
+      { name: 'Defias Cutpurse', hp: 55, xp: 4, gold: [2, 5], art: `${WH}/inv_helmet_66.jpg` },
+      { name: 'Kobold Geomancer', hp: 60, xp: 5, gold: [2, 6], art: `${WH}/spell_fire_fireball.jpg` },
+      { name: 'Stonetusk Boar', hp: 50, xp: 4, gold: [1, 4], art: `${WH}/inv_misc_head_boar_01.jpg` },
+    ],
+    drops: [
+      { itemId: 'linen_cloth', qty: 2, chance: 0.58 },
+      { itemId: 'boar_meat', qty: 1, chance: 0.45 },
+      { itemId: 'light_leather', qty: 1, chance: 0.3 },
+      { itemId: 'rough_stone', qty: 1, chance: 0.22 },
+      { itemId: 'linen_cloak', qty: 1, chance: 0.04 },
+    ],
+  },
+  {
+    id: 'westfall_barrens',
+    name: 'Westfall / The Barrens',
+    levelRange: '10–20',
+    minLevel: 8,
+    art: `${WH}/ability_hunter_pet_hyena.jpg`,
+    desc: 'Sunlit plains teeming with Defias Pillagers, Quilboar & Savanna Beasts. Great for Linen & Wool Cloth.',
+    mobs: [
+      { name: 'Defias Pillager', hp: 105, xp: 8, gold: [5, 10], art: `${WH}/spell_fire_firebolt02.jpg` },
+      { name: 'Razormane Quilboar', hp: 115, xp: 8, gold: [5, 11], art: `${WH}/inv_misc_head_boar_01.jpg` },
+      { name: 'Savanna Prowler', hp: 100, xp: 7, gold: [4, 9], art: `${WH}/ability_mount_jungletiger.jpg` },
+    ],
+    drops: [
+      { itemId: 'wool_cloth', qty: 2, chance: 0.55 },
+      { itemId: 'linen_cloth', qty: 2, chance: 0.4 },
+      { itemId: 'medium_leather', qty: 1, chance: 0.32 },
+      { itemId: 'wolf_meat', qty: 1, chance: 0.35 },
+      { itemId: 'strange_dust', qty: 1, chance: 0.18 },
+    ],
+  },
+  {
+    id: 'hillsbrad_duskwood',
+    name: 'Hillsbrad / Duskwood',
+    levelRange: '20–30',
+    minLevel: 18,
+    art: `${WH}/spell_shadow_raisedead.jpg`,
+    desc: 'Misty Syndicate camps & haunted crypts yielding Silk Cloth, Heavy Leather & Vision Dust.',
+    mobs: [
+      { name: 'Syndicate Assassin', hp: 185, xp: 12, gold: [9, 18], art: `${WH}/ability_stealth.jpg` },
+      { name: 'Skeletal Fiend', hp: 195, xp: 13, gold: [10, 19], art: `${WH}/inv_misc_bone_skull_01.jpg` },
+      { name: 'Elder Shadowmaw Wolf', hp: 180, xp: 12, gold: [8, 16], art: `${WH}/ability_hunter_pet_wolf.jpg` },
+    ],
+    drops: [
+      { itemId: 'silk_cloth', qty: 2, chance: 0.58 },
+      { itemId: 'wool_cloth', qty: 2, chance: 0.35 },
+      { itemId: 'wolf_meat', qty: 2, chance: 0.38 },
+      { itemId: 'heavy_leather', qty: 1, chance: 0.3 },
+      { itemId: 'vision_dust', qty: 1, chance: 0.2 },
+    ],
+  },
+  {
+    id: 'stv',
+    name: 'Stranglethorn Vale',
+    levelRange: '30–40',
+    minLevel: 28,
+    art: `${WH}/ability_mount_raptor.jpg`,
+    desc: 'Wild jungle of Bloodsail Buccaneers & Gurubashi Trolls. Rich in Silk, Mageweave & rare Macaw pets!',
+    mobs: [
+      { name: 'Bloodsail Buccaneer', hp: 310, xp: 17, gold: [16, 28], art: `${WH}/inv_sword_17.jpg` },
+      { name: 'Kurzen Medicine Man', hp: 325, xp: 18, gold: [17, 30], art: `${WH}/spell_nature_healingtouch.jpg` },
+      { name: 'Stranglethorn Tiger', hp: 300, xp: 16, gold: [14, 24], art: `${WH}/ability_druid_catform.jpg` },
+    ],
+    drops: [
+      { itemId: 'mageweave_cloth', qty: 2, chance: 0.55 },
+      { itemId: 'silk_cloth', qty: 3, chance: 0.45 },
+      { itemId: 'thick_leather', qty: 2, chance: 0.3 },
+      { itemId: 'wolf_meat', qty: 2, chance: 0.35 },
+      { itemId: 'azure_silk_cloak', qty: 1, chance: 0.03 },
+    ],
+  },
+  {
+    id: 'tanaris_hinterlands',
+    name: 'Tanaris / The Hinterlands',
+    levelRange: '40–50',
+    minLevel: 38,
+    art: `${WH}/achievement_boss_chiefukorzsandscalp.jpg`,
+    desc: 'Sun-bleached Wastewander camps & Troll mesas dropping Mageweave, Runecloth & Solid Stone.',
+    mobs: [
+      { name: 'Wastewander Bandit', hp: 470, xp: 22, gold: [24, 42], art: `${WH}/inv_misc_bandana_01.jpg` },
+      { name: 'Vilebranch Headhunter', hp: 500, xp: 24, gold: [26, 45], art: `${WH}/inv_axe_11.jpg` },
+      { name: 'Dune Sandstalker', hp: 460, xp: 22, gold: [22, 38], art: `${WH}/inv_misc_monsterclaw_04.jpg` },
+    ],
+    drops: [
+      { itemId: 'runecloth', qty: 2, chance: 0.52 },
+      { itemId: 'mageweave_cloth', qty: 3, chance: 0.45 },
+      { itemId: 'rugged_leather', qty: 2, chance: 0.3 },
+      { itemId: 'sandworm_meat', qty: 1, chance: 0.22 },
+      { itemId: 'solid_stone', qty: 2, chance: 0.22 },
+    ],
+  },
+  {
+    id: 'plaguelands_felwood',
+    name: 'Plaguelands & Felwood',
+    levelRange: '50–60',
+    minLevel: 48,
+    art: `${WH}/spell_shadow_blackplague.jpg`,
+    desc: 'Endgame outdoor zones! Farm Jadefire Satyrs & Scarlet Zealots for Runecloth, Felcloth & Sandworm Meat.',
+    mobs: [
+      { name: 'Jadefire Satyr', hp: 720, xp: 28, gold: [38, 66], art: `${WH}/spell_shadow_shadowbolt.jpg` },
+      { name: 'Scarlet Archmage', hp: 760, xp: 30, gold: [42, 72], art: `${WH}/spell_fire_selfdestruct.jpg` },
+      { name: 'Silithid Hive Ravager', hp: 740, xp: 29, gold: [40, 68], art: `${WH}/ability_hunter_pet_wasp.jpg` },
+    ],
+    drops: [
+      { itemId: 'runecloth', qty: 3, chance: 0.65 },
+      { itemId: 'felcloth', qty: 1, chance: 0.25 },
+      { itemId: 'sandworm_meat', qty: 1, chance: 0.35 },
+      { itemId: 'illusion_dust', qty: 1, chance: 0.22 },
+      { itemId: 'edgemasters_handguards', qty: 1, chance: 0.008 },
+    ],
+  },
+];
+
+export function getQuestingZone(id) {
+  return QUESTING_ZONES.find((z) => z.id === id) || QUESTING_ZONES[0];
 }

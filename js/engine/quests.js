@@ -36,8 +36,9 @@ function pickDeterministic(arr, seed, count) {
 
 function buildQuestForExercise(ex, state, isComfortZoneBonus = false) {
   const lvl = state.character.level;
-  const baseXp = isComfortZoneBonus ? Math.round((130 + lvl * 14) * 1.45) : 110 + lvl * 12;
-  const baseGold = isComfortZoneBonus ? 65 + lvl * 7 : 35 + lvl * 4;
+  // Daily Quests award strong Hero XP (much higher than idle outdoor mobs!)
+  const baseXp = isComfortZoneBonus ? Math.round((190 + lvl * 20) * 1.45) : 165 + lvl * 18;
+  const baseGold = isComfortZoneBonus ? 85 + lvl * 8 : 48 + lvl * 5;
   const dustId = lvl >= 40 ? 'illusion_dust' : lvl >= 18 ? 'vision_dust' : 'strange_dust';
   const bonusDrop = isComfortZoneBonus ? { [dustId]: 3, large_brilliant_shard: 1 } : { [dustId]: 1 };
 

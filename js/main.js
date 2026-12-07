@@ -1,7 +1,7 @@
 // World of Workout (Classic + Season of Discovery) — Main App Shell, Scroll Preservation, Hover Tooltips & Live Engine
 
 import { CLASSES } from './data/classes.js';
-import { GATHERING_PROFESSIONS, CRAFTING_PROFESSIONS, PROFESSIONS, skillLevelFromXp } from './data/professions.js';
+import { GATHERING_PROFESSIONS, CRAFTING_PROFESSIONS, SECONDARY_PROFESSIONS, PROFESSIONS, skillLevelFromXp } from './data/professions.js';
 import { ITEMS, RARITY_META } from './data/items.js';
 import { getTotalTalentPointsForLevel, getSpentTalentPoints } from './data/talents.js';
 import { WAVE_PHASES, getMaxWaveWeekForLevel } from './engine/wave.js';
@@ -15,6 +15,11 @@ import {
   getProfessionModifiers,
   upgradeProfessionTier,
   stepIdleProgress,
+  startIdleProfession,
+  startIdleZone,
+  startIdleDungeon,
+  stopIdleActivity,
+  getIdleBarSummary,
   logWorkoutEntry,
   claimDailyQuest,
   completeRepeatableQuest,
@@ -270,7 +275,7 @@ function render({ resetMainScroll = false } = {}) {
     const pState = state.professions[p.id] || { xp: 0, cap: 75, empoweredUntil: 0 };
     const cap = pState.cap || 75;
     const lvl = skillLevelFromXp(pState.xp, cap);
-    const isRunning = state.idle.activeProfession === p.id && Boolean(state.idle.activeActionId);
+    const isRunning = (state.idle.mode || 'profession') === 'profession' && state.idle.activeProfession === p.id && Boolean(state.idle.activeActionId);
     const isEmp = pState.empoweredUntil > now;
     return `
       <button class="nav-item ${uiState.view === viewKey ? 'active' : ''}" data-nav="${viewKey}">
@@ -286,6 +291,8 @@ function render({ resetMainScroll = false } = {}) {
       </button>
     `;
   };
+
+  const idleBar = getIdleBarSummary(state, now);
 
   appEl.innerHTML = `
     <div class="app-shell">
@@ -352,9 +359,14 @@ function render({ resetMainScroll = false } = {}) {
           ${GATHERING_PROFESSIONS.map(renderProfNavItem).join('')}
         </nav>
 
-        <div class="sidebar-section-label">Crafting (Cap 300)</div>
-        <nav class="nav-list" style="padding-bottom:24px">
+        <div class="sidebar-section-label">Primary Crafting (Cap 300)</div>
+        <nav class="nav-list">
           ${CRAFTING_PROFESSIONS.map(renderProfNavItem).join('')}
+        </nav>
+
+        <div class="sidebar-section-label">Secondary Skills (Cap 300)</div>
+        <nav class="nav-list" style="padding-bottom:24px">
+          ${SECONDARY_PROFESSIONS.map(renderProfNavItem).join('')}
         </nav>
       </aside>
 
@@ -378,6 +390,35 @@ function render({ resetMainScroll = false } = {}) {
             </span>
           </div>
         </header>
+
+        <!-- ALWAYS-VISIBLE PERSISTENT SKILL / ZONE / DUNGEON PROGRESS & LOOT BAR -->
+        <div class="global-idle-bar" id="global-idle-bar-wrap">
+          ${idleBar.active ? `
+            <div class="global-idle-left">
+              <span style="color:${idleBar.color}">${icon(idleBar.iconName, 16)}</span>
+              <div style="min-width:0">
+                <div class="fw-700 text-xs" style="color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${idleBar.title}</div>
+                <div id="global-idle-sub" class="text-xs" style="color:${idleBar.color}">${idleBar.subtitle}</div>
+              </div>
+            </div>
+            <div class="global-idle-progress-wrap">
+              <div class="bar-wrap sm"><div id="global-idle-fill" class="bar-fill emerald" style="width:${idleBar.progressPct}%;background:${idleBar.color}"></div></div>
+            </div>
+            <div id="global-idle-loot" class="global-idle-loot">
+              ${idleBar.recentLoot?.[0] ? `🎁 ${idleBar.recentLoot[0].text}` : 'Working...'}
+            </div>
+            <div class="row" style="gap:6px">
+              <button class="btn btn-xs" data-nav="${idleBar.navTarget}">View</button>
+              <button class="btn btn-xs btn-crimson" data-stop-idle="true">Stop</button>
+            </div>
+          ` : `
+            <div class="row" style="gap:8px">
+              <span class="text-xs text-muted">No idle skill, zone, or dungeon running.</span>
+              <button class="btn btn-xs btn-primary" data-nav="prof:mining">Start Mining</button>
+              <button class="btn btn-xs" data-nav="raids">Idle Zones / Dungeons</button>
+            </div>
+          `}
+        </div>
 
         <main class="content-wrap">
           ${mainHtml}
@@ -442,23 +483,33 @@ setInterval(() => {
     }
   }
 
-  // 2. Melvor Idle tick
+  // 2. Melvor Idle tick (Professions + Outdoor Questing Zones + Idle Dungeons!)
   const delta = now - (state.lastTickAt || now);
   state.lastTickAt = now;
 
-  if (state.idle.activeProfession && state.idle.activeActionId) {
+  const isIdleRunning = state.idle.mode === 'zone' || state.idle.mode === 'dungeon' || (state.idle.activeProfession && state.idle.activeActionId);
+  if (isIdleRunning) {
     const summary = stepIdleProgress(state, delta, now);
+
+    // Update Always-Visible Global Progress Bar & Loot Ticker smoothly without re-rendering DOM!
+    const idleBar = getIdleBarSummary(state, now);
+    const gFill = document.getElementById('global-idle-fill');
+    const gSub = document.getElementById('global-idle-sub');
+    const gLoot = document.getElementById('global-idle-loot');
+    if (gFill && idleBar.active) gFill.style.width = `${idleBar.progressPct}%`;
+    if (gSub && idleBar.active) gSub.textContent = idleBar.subtitle;
+    if (gLoot && idleBar.recentLoot?.[0]) gLoot.textContent = `🎁 ${idleBar.recentLoot[0].text}`;
 
     if (summary.actionsCompleted > 0 || summary.stoppedReason) {
       saveState(state);
       lastSaveAt = now;
       if (summary.petDropped) {
-        showToast(`🐾 <strong>RARE PET FOUND!</strong> You discovered <strong>${summary.petDropped.name}</strong>!`, 'legendary');
+        showToast(`🐾 <strong>1/5,000 SKILLING PET FOUND!</strong> You discovered <strong>${summary.petDropped.name}</strong>!`, 'legendary');
       }
       if (summary.stoppedReason) {
         showToast(`<strong>${summary.professionName}</strong> paused: ${summary.stoppedReason}.`, 'gold');
       }
-      if (uiState.view.startsWith('prof:') || uiState.view === 'character') {
+      if (uiState.view.startsWith('prof:') || uiState.view === 'character' || (uiState.view === 'raids' && (state.idle.mode === 'zone' || state.idle.mode === 'dungeon'))) {
         render(); // Preserves exact window & sidebar scroll!
       }
     } else {
@@ -708,14 +759,20 @@ appEl.addEventListener('click', (e) => {
     render(); return;
   }
   if (target.dataset.startIdleProf && target.dataset.startIdleAction) {
-    state.idle.activeProfession = target.dataset.startIdleProf;
-    state.idle.activeActionId = target.dataset.startIdleAction;
-    state.idle.actionProgressMs = 0;
-    state.lastTickAt = Date.now();
+    startIdleProfession(state, target.dataset.startIdleProf, target.dataset.startIdleAction);
     saveState(state); render(); return;
   }
+  if (target.dataset.startIdleZone) {
+    const res = startIdleZone(state, target.dataset.startIdleZone);
+    saveState(state); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
+  }
+  if (target.dataset.startIdleDungeon) {
+    const res = startIdleDungeon(state, target.dataset.startIdleDungeon);
+    saveState(state); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
+  }
   if (target.id === 'btn-stop-idle' || target.dataset.stopIdle) {
-    state.idle.activeActionId = null; state.idle.actionProgressMs = 0; saveState(state); render(); return;
+    stopIdleActivity(state);
+    saveState(state); render(); return;
   }
 
   // --- WAVE, SCIENCE DOUBLE PROGRESSION & CUSTOM EXERCISES ---

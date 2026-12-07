@@ -1,9 +1,7 @@
-// Classic WoW 1–300 Profession View
-// - Trainer Tiers (75 / 150 / 225 / 300)
-// - Mining Veins + Classic Smelting
-// - Authentic Classic Enchanting: Disenchant Gear from Bank + Directly Enchant Equipped Gear for Enchanting Skill XP!
+// All 12 Classic WoW Professions View (1–300 Cap, Trainer Tiers 75/150/225/300)
+// Shows authentic Orange -> Yellow -> Green -> Grey XP Taper & Dedicated 1/5,000 Profession Pet!
 
-import { PROFESSIONS, xpForSkillLevel, skillLevelFromXp, getTierForCap } from '../data/professions.js';
+import { PROFESSIONS, xpForSkillLevel, skillLevelFromXp, getTierForCap, getSkillDifficulty } from '../data/professions.js';
 import { ITEMS } from '../data/items.js';
 import { getProfessionModifiers, hasIngredients } from '../engine/gameState.js';
 import { renderArtFrame } from './dashboard.js';
@@ -34,12 +32,11 @@ export function renderProfessionView(state, profId) {
   const nextTier = mods.nextTier;
   const canAffordTier = nextTier && state.character.level >= nextTier.reqCharLevel && state.character.gold >= nextTier.costGold;
 
-  const isActiveProf = state.idle.activeProfession === prof.id && state.idle.activeActionId;
+  const isActiveProf = (state.idle.mode || 'profession') === 'profession' && state.idle.activeProfession === prof.id && state.idle.activeActionId;
   const activeAction = isActiveProf ? prof.actions.find((a) => a.id === state.idle.activeActionId) : null;
   const activeEffTime = activeAction ? Math.max(800, activeAction.timeMs / mods.speedMult) : 1000;
   const activeProgPct = activeAction ? Math.min(100, Math.round(((state.idle.actionProgressMs || 0) / activeEffTime) * 100)) : 0;
 
-  // Unequipped gear available to disenchant (for Authentic Enchanting!)
   const disenchantableGear = prof.isAuthenticEnchanting
     ? Object.entries(state.inventory)
         .filter(([id, qty]) => qty > 0 && ITEMS[id]?.type === 'gear')
@@ -67,8 +64,8 @@ export function renderProfessionView(state, profId) {
         </h1>
         <div class="page-subtitle">
           ${prof.isAuthenticEnchanting
-            ? 'Authentic Classic Enchanting: level up by Disenchanting gear & Enchanting your equipped items directly!'
-            : `Classic WoW Skill (Max 300) · Runs live & offline up to 24h.${prof.id === 'mining' ? ' Includes Mining Veins & Classic Smelting!' : ''}`
+            ? 'Authentic Classic Enchanting: level up by Disenchanting gear & Enchanting equipped gear!'
+            : `Classic XP Taper: Orange (100%) → Yellow (60%) → Green (25%) → Grey (0% XP).${prof.id === 'mining' ? ' Includes Mining Veins & Smelting!' : ''}`
           }
         </div>
       </div>
@@ -108,17 +105,28 @@ export function renderProfessionView(state, profId) {
       <div class="bar-wrap lg"><div class="bar-fill gold" style="width:${xpPct}%"></div></div>
 
       <div class="grid-4 mt-2">
-        <div class="stat-tile"><div class="stat-tile-label">Effective Speed</div><div class="stat-tile-value" style="font-size:17px">${Math.round(mods.speedMult * 100)}%</div><div class="stat-tile-sub">Gear + Talents + Rest</div></div>
+        <div class="stat-tile"><div class="stat-tile-label">Effective Speed</div><div class="stat-tile-value" style="font-size:17px">${Math.round(mods.speedMult * 100)}%</div><div class="stat-tile-sub">Gear + Talents + Pet + Rest</div></div>
         <div class="stat-tile"><div class="stat-tile-label">XP Multiplier</div><div class="stat-tile-value" style="font-size:17px">${Math.round(mods.xpMult * 100)}%</div><div class="stat-tile-sub">${mods.isEmpowered ? '+25% Empower Active!' : 'Empower for +25% XP'}</div></div>
         <div class="stat-tile"><div class="stat-tile-label">Double Loot / Save</div><div class="stat-tile-value" style="font-size:17px">${Math.round(mods.doubleLootChance * 100)}% / ${Math.round(mods.resourceSaveChance * 100)}%</div><div class="stat-tile-sub">Bonus yield / mat save</div></div>
-        <div class="stat-tile"><div class="stat-tile-label">Workout Synergy</div><div class="stat-tile-value" style="font-size:12px;font-family:var(--font-body);color:var(--text-main)">${prof.workoutTheme}</div></div>
+        <div class="stat-tile">
+          <div class="stat-tile-label">1/5,000 Skilling Pet</div>
+          ${mods.skillPet ? `
+            <div class="row mt-1" style="gap:7px">
+              ${renderArtFrame(mods.skillPet.icon, 'spark', 'sm')}
+              <div>
+                <div class="text-xs fw-700 ${mods.ownsSkillPet ? 'rarity-epic' : 'text-dim'}">${mods.skillPet.name}</div>
+                <div class="text-xs ${mods.ownsSkillPet ? 'text-emerald' : 'text-dim'}">${mods.ownsSkillPet ? '✓ +8% Spd & XP Active!' : '1/5,000 drop chance'}</div>
+              </div>
+            </div>
+          ` : ''}
+        </div>
       </div>
 
       ${activeAction ? `
         <div class="subcard active-node mt-2">
           <div class="row-between">
             <div class="fw-700 text-emerald">⚡ Active: ${activeAction.name}</div>
-            <div class="text-xs text-muted">${(activeEffTime / 1000).toFixed(2)}s / action · +${Math.round(activeAction.xp * mods.xpMult)} XP</div>
+            <div class="text-xs text-muted">${(activeEffTime / 1000).toFixed(2)}s / action</div>
           </div>
           <div class="bar-wrap mt-1"><div id="live-idle-bar" class="bar-fill emerald" style="width:${activeProgPct}%"></div></div>
         </div>
@@ -126,14 +134,13 @@ export function renderProfessionView(state, profId) {
     </div>
 
     ${prof.isAuthenticEnchanting ? `
-      <!-- AUTHENTIC CLASSIC DISENCHANTING PANEL -->
       <div class="panel mt-2">
         <div class="panel-header">
-          <div class="panel-title">${icon('spark', 18)} Disenchant Gear from Your Bank (Gain Dust, Essences, Shards & Skill XP!)</div>
+          <div class="panel-title">${icon('spark', 18)} Disenchant Gear from Bank (Gain Dust, Essences, Shards & Enchanting XP!)</div>
           <span class="badge badge-violet">${disenchantableGear.length} Unequipped Gear Stacks</span>
         </div>
         ${disenchantableGear.length === 0
-          ? `<div class="text-sm text-dim">No unequipped gear in your Bank to disenchant! Craft starter gear in Blacksmithing/Leatherworking or clear Classic Dungeons to get disenchant fodder.</div>`
+          ? `<div class="text-sm text-dim">No unequipped gear in your Bank to disenchant! Craft starter items or run Idle Zones / Dungeons for gear drops.</div>`
           : `<div class="grid-3">
               ${disenchantableGear.map(({ item, qty }) => `
                 <div class="subcard row-between border-rarity-${item.rarity}">
@@ -158,10 +165,11 @@ export function renderProfessionView(state, profId) {
         <div class="grid-3">
           ${sec.actions.map((act) => {
             const unlocked = lvl >= act.level;
-            const isRunning = state.idle.activeProfession === prof.id && state.idle.activeActionId === act.id;
+            const isRunning = isActiveProf && state.idle.activeActionId === act.id;
             const canCraft = hasIngredients(state, act.inputs);
             const effSec = (Math.max(800, act.timeMs / mods.speedMult) / 1000).toFixed(1);
-            const effXp = Math.round(act.xp * mods.xpMult);
+            const diff = getSkillDifficulty(lvl, act.level);
+            const effXp = diff.mult > 0 ? Math.max(1, Math.round(act.xp * diff.mult * mods.xpMult)) : 0;
 
             const encItem = act.isDirectEnchant ? ITEMS[act.enchantItemId] : null;
             const equippedInTargetSlot = encItem ? ITEMS[state.equipment[encItem.targetSlot]] : null;
@@ -188,7 +196,7 @@ export function renderProfessionView(state, profId) {
               : outItem?.effects
               ? `<div class="text-xs text-muted mt-1">${outItem.desc}</div>`
               : act.bonusDrop
-              ? `<div class="text-xs rarity-rare mt-1">★ ${Math.round(act.bonusDrop.chance * 100)}% Rare Drop: ${ITEMS[act.bonusDrop.itemId]?.name}</div>`
+              ? `<div class="text-xs rarity-rare mt-1">★ Bonus Drop: ${ITEMS[act.bonusDrop.itemId]?.name} (${Math.round(act.bonusDrop.chance * 100)}%)</div>`
               : '';
 
             return `
@@ -200,12 +208,15 @@ export function renderProfessionView(state, profId) {
                       <div class="fw-700 text-sm ${outItem ? `rarity-${outItem.rarity}` : ''}">${act.name}</div>
                       <span class="badge ${unlocked ? 'badge-gold' : ''}">Skill ${act.level}</span>
                     </div>
-                    <div class="row-between text-xs text-muted mt-1">
-                      <span>${act.isDirectEnchant ? `Instant Cast · +${effXp} XP` : `⏱ ${effSec}s · +${effXp} XP`}</span>
+                    <div class="row-between text-xs mt-1">
+                      <span style="color:${unlocked ? diff.color : 'var(--text-dim)'};font-weight:700">${unlocked ? `${diff.label}` : 'Locked'}</span>
                       ${act.isDirectEnchant
-                        ? `<span>Slot: <strong class="text-main">${encItem?.targetSlot}</strong></span>`
-                        : `<span>In Bank: <strong class="text-main">${outOwned.toLocaleString()}</strong></span>`
+                        ? `<span class="text-muted">Slot: <strong class="text-main">${encItem?.targetSlot}</strong></span>`
+                        : `<span class="text-muted">Bank: <strong class="text-main">${outOwned.toLocaleString()}</strong></span>`
                       }
+                    </div>
+                    <div class="text-xs text-muted">
+                      ${act.isDirectEnchant ? `Instant · +${effXp} XP` : `⏱ ${effSec}s · ${effXp > 0 ? `+${effXp} XP` : '0 XP (Trivial)'}`}
                     </div>
                   </div>
                 </div>

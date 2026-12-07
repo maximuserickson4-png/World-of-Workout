@@ -1227,6 +1227,51 @@ button {
   padding: 11px 13px;
 }
 
+/* Always-Visible Persistent Global Idle Activity & Loot Bar */
+.global-idle-bar {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 25;
+  background: rgba(11, 16, 26, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border-gold);
+  padding: 7px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.global-idle-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 240px;
+  flex: 1.2;
+}
+
+.global-idle-progress-wrap {
+  flex: 1;
+  min-width: 140px;
+  max-width: 340px;
+}
+
+.global-idle-loot {
+  flex: 1;
+  min-width: 180px;
+  font-size: 11px;
+  color: var(--gold-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 820px) {
+  .global-idle-bar { padding: 6px 12px; gap: 8px; }
+  .global-idle-loot { min-width: 100%; }
+}
+
 /* Responsive */
 @media (max-width: 1040px) {
   .grid-main-side { grid-template-columns: 1fr; }

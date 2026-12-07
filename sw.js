@@ -1,7 +1,7 @@
 // World of Workout — Offline-First PWA Service Worker
 // Precaches all core app assets + runtime-caches Classic WoW icons for offline gym use!
 
-const CACHE_NAME = 'world-of-workout-v3';
+const CACHE_NAME = 'world-of-workout-v4';
 
 const CORE_ASSETS = [
   './',

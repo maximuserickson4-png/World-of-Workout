@@ -9,10 +9,10 @@
 import { CLASSES } from '../data/classes.js';
 import { EXERCISES, CALISTHENICS_LADDERS, EQUIPMENT_OPTIONS, getExerciseById } from '../data/exercises.js';
 import { ITEMS, GEAR_SLOTS } from '../data/items.js';
-import { PROFESSIONS, skillLevelFromXp, getNextTier, xpForSkillLevel } from '../data/professions.js';
-import { DUNGEONS, CLASSIC_RAIDS, getDungeon, getRaid, getActiveRaidBoss, isRaidUnlocked } from '../data/dungeons.js';
+import { PROFESSIONS, skillLevelFromXp, getNextTier, xpForSkillLevel, getSkillDifficulty } from '../data/professions.js';
+import { DUNGEONS, CLASSIC_RAIDS, QUESTING_ZONES, getDungeon, getRaid, getActiveRaidBoss, isRaidUnlocked, getQuestingZone } from '../data/dungeons.js';
 import { TALENT_TREES, getTotalTalentPointsForLevel, getSpentTalentPoints, getPointsInTree, computeTalentBonuses } from '../data/talents.js';
-import { PETS, PET_LIST, evaluateAchievements } from '../data/petsAndAchievements.js';
+import { PETS, PET_LIST, PROFESSION_PET_MAP, evaluateAchievements } from '../data/petsAndAchievements.js';
 import { WAVE_PHASES, getMaxWaveWeekForLevel, buildInitialLiftWave, rollLiftToNextCycle, roundTo5 } from './wave.js';
 import { getTodayKey, getDailyQuestXpCap, generateDailyQuests } from './quests.js';
 import { recordExerciseSessionSet, isDoubleProgressionExercise } from './progression.js';
@@ -150,13 +150,19 @@ export function createDefaultState() {
     },
     professions: profs,
     idle: {
+      mode: 'profession', // 'profession' | 'zone' | 'dungeon' | 'none'
       activeProfession: 'mining',
       activeActionId: 'mine_copper',
+      activeZoneId: QUESTING_ZONES[0].id,
+      zoneMobIndex: 0,
+      zoneMobHp: QUESTING_ZONES[0].mobs[0].hp,
+      zoneMobMaxHp: QUESTING_ZONES[0].mobs[0].hp,
       actionProgressMs: 0,
+      recentLoot: [], // [{ text, time }]
     },
     equipment: createEmptyEquipment(),
     enchants: {},
-    activeBuffs: { potion: null, food: null },
+    activeBuffs: { potion: null, food: null, bandage: null },
     bank: {
       tabs: [...DEFAULT_BANK_TABS],
       itemTabs: {},
@@ -521,7 +527,7 @@ export function getHeroStats(state, now = Date.now()) {
   }
 
   const potionBonusMult = cls.modifiers.potionBonusMult || 1.0;
-  for (const buffSlot of ['potion', 'food']) {
+  for (const buffSlot of ['potion', 'food', 'bandage']) {
     const active = state.activeBuffs[buffSlot];
     if (active && active.expiresAt > now) {
       const item = ITEMS[active.itemId];
@@ -564,8 +570,14 @@ export function getProfessionModifiers(state, profId, now = Date.now()) {
   const classSpeed = cls.modifiers.profSpeedBonus?.[profId] || 0;
   const classXp = cls.modifiers.profXpBonus?.[profId] || 0;
 
-  const speedMult = hero.rest.idleSpeedMult * (1 + hero.idleSpeedBonus + classSpeed + (isEmpowered ? 0.35 : 0));
-  const xpMult = hero.rest.xpMult * (1 + hero.xpBonus + classXp + (isEmpowered ? 0.25 : 0));
+  // Owned 1/5,000 Profession Pet grants permanent passive boost (+8% Speed & +8% XP) to its skill!
+  const skillPet = PROFESSION_PET_MAP[profId];
+  const ownsSkillPet = skillPet && (state.pets || []).includes(skillPet.id);
+  const petSpeed = ownsSkillPet ? (skillPet.profBoost?.[profId]?.speed || 0.08) : 0;
+  const petXp = ownsSkillPet ? (skillPet.profBoost?.[profId]?.xp || 0.08) : 0;
+
+  const speedMult = hero.rest.idleSpeedMult * (1 + hero.idleSpeedBonus + classSpeed + petSpeed + (isEmpowered ? 0.35 : 0));
+  const xpMult = hero.rest.xpMult * (1 + hero.xpBonus + classXp + petXp + (isEmpowered ? 0.25 : 0));
   const doubleLootChance = Math.min(0.85, 0.02 + hero.doubleLoot + (isEmpowered ? 0.15 : 0));
   const resourceSaveChance = Math.min(0.8, hero.resourceSave + (isEmpowered ? 0.15 : 0));
   const cap = profState.cap || 75;
@@ -574,6 +586,8 @@ export function getProfessionModifiers(state, profId, now = Date.now()) {
   return {
     isEmpowered,
     empowerHoursLeft,
+    ownsSkillPet,
+    skillPet,
     speedMult,
     xpMult,
     doubleLootChance,
@@ -689,12 +703,15 @@ export function performDirectEnchant(state, actionId) {
     for (const [inId, qty] of Object.entries(action.inputs)) removeItem(state, inId, qty);
   }
   state.enchants[encItem.targetSlot] = encItem.id;
-  const xpGain = addEnchantingXp(state, action.xp);
+  // Classic Orange/Yellow/Green/Grey taper on Enchanting formulas!
+  const diff = getSkillDifficulty(mods.level, action.level);
+  const xpGain = diff.mult > 0 ? addEnchantingXp(state, Math.round(action.xp * diff.mult)) : 0;
+  const petDrop = rollProfessionSkillingPet(state, 'enchanting', 1);
   const newAchs = evaluateAchievements(state);
 
   return {
     ok: true,
-    msg: `Enchanted your ${encItem.targetSlot.toUpperCase()} with ${encItem.name}! (+${xpGain} Enchanting XP${preserved ? ' · Mats Saved!' : ''})`,
+    msg: `Enchanted your ${encItem.targetSlot.toUpperCase()} with ${encItem.name}! (+${xpGain} Enchanting XP${diff.tier === 'grey' ? ' · Grey/Trivial' : ''}${preserved ? ' · Mats Saved!' : ''}${petDrop ? ` · 🐾 ${petDrop.name}!` : ''})`,
     newAchs,
   };
 }
@@ -741,10 +758,11 @@ export function disenchantGear(state, itemId) {
 
   for (const [mId, q] of yields) addItem(state, mId, q);
   const xpGain = addEnchantingXp(state, baseXp);
+  const petDrop = rollProfessionSkillingPet(state, 'enchanting', 1);
   const lootText = yields.map(([mId, q]) => `${q}× ${ITEMS[mId]?.name}`).join(', ');
   const newAchs = evaluateAchievements(state);
 
-  return { ok: true, msg: `Disenchanted ${item.name} → ${lootText} (+${xpGain} Enchanting XP)`, newAchs };
+  return { ok: true, msg: `Disenchanted ${item.name} → ${lootText} (+${xpGain} Enchanting XP${petDrop ? ` · 🐾 ${petDrop.name}!` : ''})`, newAchs };
 }
 
 export function sellItem(state, itemId, qty = 1) {
@@ -1252,18 +1270,276 @@ export function ascendCalisthenicsLadder(state, ladderId) {
   return { ok: true, msg: `Ascended to ${nextStep.name}! (+140 Bonus XP)` };
 }
 
-// === MELVOR IDLE LOOP WITH PET RARE DROPS ===
+// === 1/5,000 DEDICATED PROFESSION PET ROLL ===
+function rollProfessionSkillingPet(state, profId, actionCount = 1) {
+  const pet = PROFESSION_PET_MAP[profId];
+  if (!pet || (state.pets || []).includes(pet.id) || actionCount <= 0) return null;
+  const hero = getHeroStats(state);
+  const perActionChance = (1 / 5000) * (1 + (hero.rareLuck || 0));
+  // Exact binomial probability of >=1 drop in actionCount actions
+  const combinedChance = 1 - Math.pow(1 - perActionChance, actionCount);
+  if (Math.random() <= combinedChance) {
+    state.pets.push(pet.id);
+    if (!state.activePetId) state.activePetId = pet.id;
+    return pet;
+  }
+  return null;
+}
+
+function pushRecentIdleLoot(state, text) {
+  if (!text) return;
+  if (!Array.isArray(state.idle.recentLoot)) state.idle.recentLoot = [];
+  state.idle.recentLoot.unshift({ text, time: Date.now() });
+  state.idle.recentLoot = state.idle.recentLoot.slice(0, 6);
+}
+
+// === IDLE TASK CONTROLS (Profession | Outdoor Questing Zone | Idle Classic Dungeon) ===
+export function startIdleProfession(state, profId, actionId) {
+  state.idle.mode = 'profession';
+  state.idle.activeProfession = profId;
+  state.idle.activeActionId = actionId;
+  state.idle.actionProgressMs = 0;
+  state.lastTickAt = Date.now();
+}
+
+export function startIdleZone(state, zoneId) {
+  const z = getQuestingZone(zoneId);
+  if (state.character.level < z.minLevel) return { ok: false, msg: `Requires Hero Level ${z.minLevel}.` };
+  state.idle.mode = 'zone';
+  state.idle.activeZoneId = z.id;
+  state.idle.zoneMobIndex = 0;
+  state.idle.zoneMobHp = z.mobs[0].hp;
+  state.idle.zoneMobMaxHp = z.mobs[0].hp;
+  state.idle.actionProgressMs = 0;
+  state.lastTickAt = Date.now();
+  return { ok: true, msg: `Idle hunting in ${z.name}!` };
+}
+
+export function startIdleDungeon(state, dungeonId) {
+  const d = getDungeon(dungeonId);
+  if (state.character.level < d.minLevel) return { ok: false, msg: `Requires Hero Level ${d.minLevel}.` };
+  selectDungeon(state, d.id);
+  state.idle.mode = 'dungeon';
+  state.idle.actionProgressMs = 0;
+  state.lastTickAt = Date.now();
+  return { ok: true, msg: `Running Idle Dungeon: ${d.name}!` };
+}
+
+export function stopIdleActivity(state) {
+  state.idle.mode = 'none';
+  state.idle.activeActionId = null;
+  state.idle.actionProgressMs = 0;
+}
+
+// Summary for the Always-Visible Global Mini Progress Bar!
+export function getIdleBarSummary(state, now = Date.now()) {
+  const mode = state.idle.mode || (state.idle.activeActionId ? 'profession' : 'none');
+  const recentLoot = state.idle.recentLoot || [];
+
+  if (mode === 'profession' && state.idle.activeProfession && state.idle.activeActionId) {
+    const prof = PROFESSIONS[state.idle.activeProfession];
+    const act = prof?.actions.find((a) => a.id === state.idle.activeActionId);
+    if (!prof || !act) return { active: false, recentLoot };
+    const mods = getProfessionModifiers(state, prof.id, now);
+    const diff = getSkillDifficulty(mods.level, act.level);
+    const effTime = Math.max(800, act.timeMs / mods.speedMult);
+    const pct = Math.min(100, Math.round(((state.idle.actionProgressMs || 0) / effTime) * 100));
+    return {
+      active: true,
+      mode: 'profession',
+      title: `${prof.name} (${mods.level}/${mods.cap}): ${act.name}`,
+      subtitle: `${diff.label} · ${(effTime / 1000).toFixed(1)}s`,
+      color: diff.color,
+      iconName: prof.icon,
+      progressPct: pct,
+      navTarget: `prof:${prof.id}`,
+      recentLoot,
+    };
+  }
+
+  if (mode === 'zone') {
+    const z = getQuestingZone(state.idle.activeZoneId);
+    const mob = z.mobs[state.idle.zoneMobIndex || 0] || z.mobs[0];
+    const hero = getHeroStats(state, now);
+    const swingMs = Math.max(1100, 2600 / (hero.rest.idleSpeedMult * (1 + hero.idleSpeedBonus)));
+    const pct = Math.min(100, Math.round(((state.idle.actionProgressMs || 0) / swingMs) * 100));
+    return {
+      active: true,
+      mode: 'zone',
+      title: `Idle Zone: ${z.name} — ${mob.name}`,
+      subtitle: `Mob HP: ${state.idle.zoneMobHp}/${state.idle.zoneMobMaxHp} · Reduced Idle XP`,
+      color: '#4ade80',
+      iconName: 'sword',
+      progressPct: pct,
+      navTarget: 'raids',
+      recentLoot,
+    };
+  }
+
+  if (mode === 'dungeon') {
+    const d = getDungeon(state.combat.activeDungeonId);
+    const enc = d.encounters[state.combat.encounterIndex || 0] || d.encounters[0];
+    const hero = getHeroStats(state, now);
+    const swingMs = Math.max(1200, 2800 / (hero.rest.idleSpeedMult * (1 + hero.idleSpeedBonus)));
+    const pct = Math.min(100, Math.round(((state.idle.actionProgressMs || 0) / swingMs) * 100));
+    return {
+      active: true,
+      mode: 'dungeon',
+      title: `Idle Dungeon: ${d.name} — ${enc.name}`,
+      subtitle: `Boss HP: ${state.combat.encounterHp}/${state.combat.encounterMaxHp} · Enc ${(state.combat.encounterIndex || 0) + 1}/${d.encounters.length}`,
+      color: '#f59e0b',
+      iconName: 'skull',
+      progressPct: pct,
+      navTarget: 'raids',
+      recentLoot,
+    };
+  }
+
+  return { active: false, mode: 'none', recentLoot };
+}
+
+// === MELVOR IDLE LOOP: PROFESSIONS (WITH ORANGE/YELLOW/GREEN/GREY TAPER & 1/5000 PETS) + IDLE ZONES + IDLE DUNGEONS ===
 export function stepIdleProgress(state, deltaMs, now = Date.now()) {
   const summary = {
     actionsCompleted: 0,
     xpGained: 0,
     itemsGained: {},
+    goldGained: 0,
     petDropped: null,
     stoppedReason: null,
     professionName: null,
     actionName: null,
   };
 
+  const mode = state.idle.mode || (state.idle.activeActionId ? 'profession' : 'none');
+  if (mode === 'none') return summary;
+
+  const cappedDelta = Math.min(deltaMs, 24 * HOUR_MS);
+
+  // --- MODE 1: IDLE OUTDOOR QUESTING ZONE ---
+  if (mode === 'zone') {
+    const zone = getQuestingZone(state.idle.activeZoneId);
+    const hero = getHeroStats(state, now);
+    const swingMs = Math.max(1100, 2600 / (hero.rest.idleSpeedMult * (1 + hero.idleSpeedBonus)));
+    const totalProg = (state.idle.actionProgressMs || 0) + cappedDelta;
+    const swings = Math.floor(totalProg / swingMs);
+    if (swings <= 0) { state.idle.actionProgressMs = totalProg; return summary; }
+
+    summary.professionName = zone.name;
+    summary.actionName = 'Outdoor Mob Farming';
+
+    const idleDps = Math.max(12, Math.round((14 + hero.raidPower * 0.42) * (1 + hero.critChance * 0.4)));
+    let kills = 0;
+
+    for (let i = 0; i < swings; i++) {
+      const mob = zone.mobs[state.idle.zoneMobIndex || 0] || zone.mobs[0];
+      state.idle.zoneMobHp = Math.max(0, (state.idle.zoneMobHp || mob.hp) - idleDps);
+      if (state.idle.zoneMobHp <= 0) {
+        kills++;
+        const [gMin, gMax] = mob.gold;
+        const g = Math.round((gMin + Math.floor(Math.random() * (gMax - gMin + 1))) * (1 + (hero.goldBonus || 0)));
+        state.character.gold += g;
+        summary.goldGained += g;
+
+        // Much reduced Hero XP from outdoor idle mobs (real Workouts & Quests are primary leveling!)
+        const mobXp = Math.max(1, Math.round(mob.xp * hero.rest.xpMult));
+        awardCharXp(state, mobXp, false);
+        summary.xpGained += mobXp;
+
+        for (const drop of rollLoot(zone.drops, hero.rareLuck)) {
+          const res = addItem(state, drop.itemId, drop.qty);
+          if (res.ok) summary.itemsGained[drop.itemId] = (summary.itemsGained[drop.itemId] || 0) + drop.qty;
+        }
+
+        const nextIdx = Math.floor(Math.random() * zone.mobs.length);
+        state.idle.zoneMobIndex = nextIdx;
+        state.idle.zoneMobHp = zone.mobs[nextIdx].hp;
+        state.idle.zoneMobMaxHp = zone.mobs[nextIdx].hp;
+      }
+    }
+
+    if (kills > 0 && zone.id === 'stv') {
+      const pet = tryRollPetDrop(state, ['hyacinth_macaw'], Math.min(0.15, kills * 0.002));
+      if (pet) summary.petDropped = pet;
+    }
+
+    state.idle.actionProgressMs = totalProg - swings * swingMs;
+    summary.actionsCompleted = swings;
+
+    if (kills > 0) {
+      const lootTags = Object.entries(summary.itemsGained).slice(0, 3).map(([id, q]) => `+${q}× ${ITEMS[id]?.name || id}`);
+      pushRecentIdleLoot(state, `${kills} kill${kills > 1 ? 's' : ''}: +${summary.xpGained} XP, +${summary.goldGained}g${lootTags.length ? ' · ' + lootTags.join(', ') : ''}`);
+    }
+    return summary;
+  }
+
+  // --- MODE 2: IDLE CLASSIC DUNGEON ---
+  if (mode === 'dungeon') {
+    const dungeon = getDungeon(state.combat.activeDungeonId);
+    const hero = getHeroStats(state, now);
+    const swingMs = Math.max(1200, 2800 / (hero.rest.idleSpeedMult * (1 + hero.idleSpeedBonus)));
+    const totalProg = (state.idle.actionProgressMs || 0) + cappedDelta;
+    const swings = Math.floor(totalProg / swingMs);
+    if (swings <= 0) { state.idle.actionProgressMs = totalProg; return summary; }
+
+    summary.professionName = dungeon.name;
+    summary.actionName = 'Idle Dungeon Delve';
+
+    const idleDps = Math.max(14, Math.round((16 + hero.raidPower * 0.38) * (1 + hero.critChance * 0.4)));
+    let clears = 0;
+
+    for (let i = 0; i < swings; i++) {
+      const enc = dungeon.encounters[state.combat.encounterIndex || 0] || dungeon.encounters[0];
+      state.combat.encounterHp = Math.max(0, state.combat.encounterHp - idleDps);
+      if (state.combat.encounterHp <= 0) {
+        const nextIdx = (state.combat.encounterIndex || 0) + 1;
+        if (nextIdx < dungeon.encounters.length) {
+          state.combat.encounterIndex = nextIdx;
+          state.combat.encounterHp = dungeon.encounters[nextIdx].hp;
+          state.combat.encounterMaxHp = dungeon.encounters[nextIdx].hp;
+        } else {
+          clears++;
+          state.character.dungeonsCleared += 1;
+          const [gMin, gMax] = dungeon.rewards.gold;
+          const g = Math.round((gMin + Math.floor(Math.random() * (gMax - gMin + 1))) * (1 + (hero.goldBonus || 0)));
+          state.character.gold += g;
+          summary.goldGained += g;
+
+          // Idle dungeon clears give reduced Hero XP (35% of workout-powered clear XP) so workouts stay king!
+          const idleClearXp = Math.max(8, Math.round(dungeon.rewards.charXp * 0.35));
+          awardCharXp(state, idleClearXp, false);
+          summary.xpGained += idleClearXp;
+
+          for (const [id, q] of Object.entries(dungeon.rewards.guaranteed || {})) {
+            const res = addItem(state, id, q);
+            if (res.ok) summary.itemsGained[id] = (summary.itemsGained[id] || 0) + q;
+          }
+          for (const drop of rollLoot(dungeon.rewards.dropTable, hero.rareLuck)) {
+            const res = addItem(state, drop.itemId, drop.qty);
+            if (res.ok) summary.itemsGained[drop.itemId] = (summary.itemsGained[drop.itemId] || 0) + drop.qty;
+          }
+
+          state.combat.encounterIndex = 0;
+          state.combat.encounterHp = dungeon.encounters[0].hp;
+          state.combat.encounterMaxHp = dungeon.encounters[0].hp;
+        }
+      }
+    }
+
+    if (clears > 0) {
+      const pet = tryRollPetDrop(state, ['worg_pup', 'disgusting_oozeling', 'smolderweb_hatchling'], Math.min(0.2, clears * 0.04));
+      if (pet) summary.petDropped = pet;
+      const lootTags = Object.entries(summary.itemsGained).slice(0, 3).map(([id, q]) => `+${q}× ${ITEMS[id]?.name || id}`);
+      pushRecentIdleLoot(state, `Cleared ${dungeon.name} (×${clears}): +${summary.xpGained} XP, +${summary.goldGained}g${lootTags.length ? ' · ' + lootTags.join(', ') : ''}`);
+      evaluateAchievements(state);
+    }
+
+    state.idle.actionProgressMs = totalProg - swings * swingMs;
+    summary.actionsCompleted = swings;
+    return summary;
+  }
+
+  // --- MODE 3: IDLE PROFESSION (12 CLASSIC PROFESSIONS WITH ORANGE/YELLOW/GREEN/GREY XP TAPER!) ---
   const profId = state.idle.activeProfession;
   const actionId = state.idle.activeActionId;
   if (!profId || !actionId) return summary;
@@ -1278,12 +1554,12 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
   const mods = getProfessionModifiers(state, profId, now);
   if (mods.level < action.level) {
     state.idle.activeActionId = null;
+    state.idle.mode = 'none';
     summary.stoppedReason = 'Skill level too low';
     return summary;
   }
 
   const effectiveTimeMs = Math.max(800, action.timeMs / mods.speedMult);
-  const cappedDelta = Math.min(deltaMs, 24 * HOUR_MS);
   const totalProgress = (state.idle.actionProgressMs || 0) + cappedDelta;
 
   const maxCompletions = Math.floor(totalProgress / effectiveTimeMs);
@@ -1293,7 +1569,8 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
   }
 
   const pState = state.professions[profId];
-  const maxXpForCap = xpForSkillLevel(pState.cap || 75);
+  const cap = pState.cap || 75;
+  const maxXpForCap = xpForSkillLevel(cap);
 
   let completed = 0;
   for (let i = 0; i < maxCompletions; i++) {
@@ -1334,9 +1611,16 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
       const res = addItem(state, action.bonusDrop.itemId, 1);
       if (res.ok) summary.itemsGained[action.bonusDrop.itemId] = (summary.itemsGained[action.bonusDrop.itemId] || 0) + 1;
     }
+    if (action.stoneDrop && Math.random() <= action.stoneDrop.chance) {
+      const res = addItem(state, action.stoneDrop.itemId, 1);
+      if (res.ok) summary.itemsGained[action.stoneDrop.itemId] = (summary.itemsGained[action.stoneDrop.itemId] || 0) + 1;
+    }
 
-    if (pState.xp < maxXpForCap) {
-      const xpAdd = Math.max(1, Math.round(action.xp * mods.xpMult));
+    // Authentic Classic WoW Orange/Yellow/Green/Grey XP Taper!
+    const curSkillLvl = skillLevelFromXp(pState.xp, cap);
+    const diff = getSkillDifficulty(curSkillLvl, action.level);
+    if (pState.xp < maxXpForCap && diff.mult > 0) {
+      const xpAdd = Math.max(1, Math.round(action.xp * diff.mult * mods.xpMult));
       const newXp = Math.min(maxXpForCap, pState.xp + xpAdd);
       summary.xpGained += newXp - pState.xp;
       pState.xp = newXp;
@@ -1345,22 +1629,12 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
     completed++;
   }
 
-  // Rare Companion Pet chance on idle gathering/crafting!
+  // Dedicated 1/5,000 Skilling Pet Drop for EVERY Profession!
   if (completed > 0) {
-    const profPetMap = {
-      mining: ['mechanical_squirrel'],
-      blacksmithing: ['mechanical_squirrel'],
-      skinning: ['smolderweb_hatchling'],
-      herbalism: ['emerald_whelpling', 'crimson_whelpling'],
-      alchemy: ['disgusting_oozeling'],
-      fishing: ['hyacinth_macaw', 'disgusting_oozeling'],
-    };
-    const pool = profPetMap[profId];
-    if (pool) {
-      const chance = Math.min(0.25, completed * 0.0015);
-      const pet = tryRollPetDrop(state, pool, chance);
-      if (pet) summary.petDropped = pet;
-    }
+    const pet = rollProfessionSkillingPet(state, profId, completed);
+    if (pet) summary.petDropped = pet;
+    const lootTags = Object.entries(summary.itemsGained).slice(0, 3).map(([id, q]) => `+${q}× ${ITEMS[id]?.name || id}`);
+    pushRecentIdleLoot(state, `${lootTags.join(', ')}${summary.xpGained > 0 ? ` (+${summary.xpGained} ${prof.name} XP)` : ' (Grey — 0 XP)'}`);
     evaluateAchievements(state);
   }
 

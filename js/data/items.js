@@ -56,6 +56,61 @@ export const ITEMS = {
   dark_iron_bar: { id: 'dark_iron_bar', name: 'Dark Iron Bar', type: 'material', bankTab: 1, rarity: 'epic', sell: 210, icon: `${WH}/inv_ingot_mithril.jpg`, desc: 'Smelted at the Black Forge in Blackrock Depths.' },
   arcanite_bar: { id: 'arcanite_bar', name: 'Arcanite Bar', type: 'material', bankTab: 1, rarity: 'epic', sell: 280, icon: `${WH}/inv_misc_stonetablet_05.jpg`, desc: 'Transmuted from Thorium Bar + Arcane Crystal via Alchemy.' },
 
+  // === CLASSIC MINING STONES (Used in Engineering & Blacksmithing!) ===
+  rough_stone: { id: 'rough_stone', name: 'Rough Stone', type: 'material', bankTab: 1, rarity: 'common', sell: 2, icon: `${WH}/inv_stone_06.jpg`, desc: 'Side-drop from Copper Veins. Ground into Rough Blasting Powder.' },
+  coarse_stone: { id: 'coarse_stone', name: 'Coarse Stone', type: 'material', bankTab: 1, rarity: 'common', sell: 5, icon: `${WH}/inv_stone_09.jpg`, desc: 'Side-drop from Tin & Silver Veins for Engineering.' },
+  heavy_stone: { id: 'heavy_stone', name: 'Heavy Stone', type: 'material', bankTab: 1, rarity: 'common', sell: 11, icon: `${WH}/inv_stone_12.jpg`, desc: 'Side-drop from Iron & Gold Deposits.' },
+  solid_stone: { id: 'solid_stone', name: 'Solid Stone', type: 'material', bankTab: 1, rarity: 'uncommon', sell: 22, icon: `${WH}/inv_stone_10.jpg`, desc: 'Side-drop from Mithril & Truesilver Deposits.' },
+  dense_stone: { id: 'dense_stone', name: 'Dense Stone', type: 'material', bankTab: 1, rarity: 'uncommon', sell: 38, icon: `${WH}/inv_misc_stonetablet_07.jpg`, desc: 'Side-drop from Rich Thorium & Dark Iron Veins.' },
+
+  // === CLASSIC CLOTHS & BOLTS (Dropped by Zone Mobs & Dungeons for Tailoring & First Aid!) ===
+  linen_cloth: { id: 'linen_cloth', name: 'Linen Cloth', type: 'material', bankTab: 1, rarity: 'common', sell: 3, icon: `${WH}/inv_fabric_linen_01.jpg`, desc: 'Dropped by Lv. 1–20 Zone Mobs & starter Dungeons. Used in Tailoring & First Aid.' },
+  wool_cloth: { id: 'wool_cloth', name: 'Wool Cloth', type: 'material', bankTab: 1, rarity: 'common', sell: 7, icon: `${WH}/inv_fabric_wool_01.jpg`, desc: 'Dropped by Lv. 15–30 Mobs & Dungeons.' },
+  silk_cloth: { id: 'silk_cloth', name: 'Silk Cloth', type: 'material', bankTab: 1, rarity: 'common', sell: 14, icon: `${WH}/inv_fabric_silk_01.jpg`, desc: 'Dropped by Lv. 25–40 Mobs, Scarlet Monastery & STV.' },
+  mageweave_cloth: { id: 'mageweave_cloth', name: 'Mageweave Cloth', type: 'material', bankTab: 1, rarity: 'uncommon', sell: 24, icon: `${WH}/inv_fabric_mageweave_01.jpg`, desc: 'Dropped by Lv. 40–50 Mobs, Zul\'Farrak & Maraudon.' },
+  runecloth: { id: 'runecloth', name: 'Runecloth', type: 'material', bankTab: 1, rarity: 'uncommon', sell: 38, icon: `${WH}/inv_fabric_purplefire_01.jpg`, desc: 'Dropped by Lv. 50–60 Plaguelands Mobs, BRD, Stratholme & Scholomance.' },
+  felcloth: { id: 'felcloth', name: 'Felcloth', type: 'material', bankTab: 1, rarity: 'rare', sell: 95, icon: `${WH}/inv_fabric_felrag.jpg`, desc: 'Dropped by Felwood Satyrs & high-level dungeons. Weaves into Mooncloth.' },
+  bolt_linen: { id: 'bolt_linen', name: 'Bolt of Linen Cloth', type: 'material', bankTab: 1, rarity: 'common', sell: 7, icon: `${WH}/inv_fabric_linen_02.jpg`, desc: 'Woven from Linen Cloth via Tailoring.' },
+  bolt_wool: { id: 'bolt_wool', name: 'Bolt of Woolen Cloth', type: 'material', bankTab: 1, rarity: 'common', sell: 18, icon: `${WH}/inv_fabric_wool_03.jpg`, desc: 'Woven from Wool Cloth via Tailoring.' },
+  bolt_silk: { id: 'bolt_silk', name: 'Bolt of Silk Cloth', type: 'material', bankTab: 1, rarity: 'common', sell: 38, icon: `${WH}/inv_fabric_silk_03.jpg`, desc: 'Woven from Silk Cloth via Tailoring.' },
+  bolt_mageweave: { id: 'bolt_mageweave', name: 'Bolt of Mageweave', type: 'material', bankTab: 1, rarity: 'uncommon', sell: 68, icon: `${WH}/inv_fabric_mageweave_03.jpg`, desc: 'Woven from Mageweave Cloth via Tailoring.' },
+  bolt_runecloth: { id: 'bolt_runecloth', name: 'Bolt of Runecloth', type: 'material', bankTab: 1, rarity: 'rare', sell: 120, icon: `${WH}/inv_fabric_purplefire_02.jpg`, desc: 'Woven from Runecloth via Tailoring.' },
+  mooncloth: { id: 'mooncloth', name: 'Mooncloth', type: 'material', bankTab: 1, rarity: 'epic', sell: 240, icon: `${WH}/inv_fabric_moonrag_01.jpg`, desc: 'Purified Felcloth woven at a Moonwell for Artisan Tailoring.' },
+
+  // === CLASSIC BEAST MEATS (Dropped by Outdoor Zone Mobs for Cooking!) ===
+  boar_meat: { id: 'boar_meat', name: 'Chunk of Boar Meat', type: 'material', bankTab: 2, rarity: 'common', sell: 3, icon: `${WH}/inv_misc_food_14.jpg`, desc: 'Dropped by Elwynn & Durotar boars.' },
+  wolf_meat: { id: 'wolf_meat', name: 'Tender Wolf Meat', type: 'material', bankTab: 2, rarity: 'uncommon', sell: 16, icon: `${WH}/inv_misc_food_14.jpg`, desc: 'Dropped by mid-level wolves & STV beasts.' },
+  sandworm_meat: { id: 'sandworm_meat', name: 'Sandworm Meat', type: 'material', bankTab: 2, rarity: 'rare', sell: 65, icon: `${WH}/inv_misc_food_51.jpg`, desc: 'Endgame Silithus & Plaguelands drop for Smoked Desert Dumplings (+Strength!).' },
+
+  // === ENGINEERING PARTS, GADGETS & GEAR ===
+  rough_powder: { id: 'rough_powder', name: 'Rough Blasting Powder', type: 'material', bankTab: 1, rarity: 'common', sell: 5, icon: `${WH}/inv_misc_dust_01.jpg`, desc: 'Ground from Rough Stone in Engineering.' },
+  heavy_powder: { id: 'heavy_powder', name: 'Heavy Blasting Powder', type: 'material', bankTab: 1, rarity: 'common', sell: 18, icon: `${WH}/inv_misc_dust_06.jpg`, desc: 'Ground from Heavy Stone in Engineering.' },
+  dense_powder: { id: 'dense_powder', name: 'Dense Blasting Powder', type: 'material', bankTab: 1, rarity: 'uncommon', sell: 45, icon: `${WH}/inv_misc_ammo_gunpowder_01.jpg`, desc: 'Ground from Dense Stone for Artisan Engineering.' },
+  flying_tiger_goggles: { id: 'flying_tiger_goggles', name: 'Flying Tiger Goggles', type: 'gear', slot: 'head', bankTab: 3, rarity: 'uncommon', sell: 48, icon: `${WH}/inv_helmet_47.jpg`, stats: { raidPower: 18, idleSpeed: 0.06, critChance: 0.03 }, desc: 'Apprentice Engineering goggles.' },
+  green_lens: { id: 'green_lens', name: 'Green Lens of Power', type: 'gear', slot: 'head', bankTab: 3, rarity: 'rare', sell: 240, icon: `${WH}/inv_helmet_44.jpg`, stats: { raidPower: 52, critChance: 0.07, idleSpeed: 0.08 }, desc: 'Expert Engineering Classic iconic lens.' },
+  gnomish_death_ray: { id: 'gnomish_death_ray', name: 'Gnomish Death Ray', type: 'gear', slot: 'trinket1', bankTab: 3, rarity: 'rare', sell: 290, icon: `${WH}/inv_gizmo_08.jpg`, stats: { raidPower: 60, critChance: 0.08 }, desc: 'Classic Engineering burst trinket!' },
+  arcanite_dragonling: { id: 'arcanite_dragonling', name: 'Arcanite Dragonling', type: 'gear', slot: 'trinket2', bankTab: 4, rarity: 'epic', sell: 720, icon: `${WH}/inv_misc_head_dragon_01.jpg`, stats: { raidPower: 94, critChance: 0.11, idleSpeed: 0.08 }, desc: 'Artisan Engineering mechanical flame-breath trinket!' },
+  force_reactive_disk: { id: 'force_reactive_disk', name: 'Force Reactive Disk', type: 'gear', slot: 'offHand', bankTab: 4, rarity: 'epic', sell: 780, icon: `${WH}/inv_shield_12.jpg`, stats: { raidPower: 112, idleSpeed: 0.1, resourceSave: 0.08 }, desc: 'Legendary Artisan Engineering shield!' },
+  core_marksman_rifle: { id: 'core_marksman_rifle', name: 'Core Marksman Rifle', type: 'gear', slot: 'ranged', bankTab: 4, rarity: 'epic', sell: 860, icon: `${WH}/inv_weapon_rifle_05.jpg`, stats: { raidPower: 108, critChance: 0.12 }, desc: 'Artisan Engineering Molten Core rifle!' },
+
+  // === TAILORING CLASSIC GEAR ===
+  linen_cloak: { id: 'linen_cloak', name: 'Linen Cloak', type: 'gear', slot: 'back', bankTab: 3, rarity: 'common', sell: 18, icon: `${WH}/inv_misc_cape_14.jpg`, stats: { raidPower: 8, xpBonus: 0.03 }, desc: 'Apprentice Tailoring cloak.' },
+  azure_silk_cloak: { id: 'azure_silk_cloak', name: 'Azure Silk Cloak', type: 'gear', slot: 'back', bankTab: 3, rarity: 'uncommon', sell: 75, icon: `${WH}/inv_misc_cape_11.jpg`, stats: { raidPower: 22, xpBonus: 0.06, idleSpeed: 0.05 }, desc: 'Journeyman Tailoring silk cape.' },
+  dreamweave_gloves: { id: 'dreamweave_gloves', name: 'Dreamweave Gloves', type: 'gear', slot: 'hands', bankTab: 3, rarity: 'rare', sell: 175, icon: `${WH}/inv_gauntlets_18.jpg`, stats: { raidPower: 40, xpBonus: 0.08, idleSpeed: 0.07 }, desc: 'Expert Tailoring spell-infused gloves.' },
+  felcloth_gloves: { id: 'felcloth_gloves', name: 'Felcloth Gloves', type: 'gear', slot: 'hands', bankTab: 3, rarity: 'rare', sell: 340, icon: `${WH}/inv_gauntlets_19.jpg`, stats: { raidPower: 66, critChance: 0.08, xpBonus: 0.08 }, desc: 'Artisan Tailoring Felcloth gloves.' },
+  robe_archmage: { id: 'robe_archmage', name: 'Robe of the Archmage', type: 'gear', slot: 'chest', bankTab: 4, rarity: 'epic', sell: 740, icon: `${WH}/inv_chest_cloth_38.jpg`, stats: { raidPower: 108, critChance: 0.1, xpBonus: 0.14, idleSpeed: 0.1 }, desc: 'Iconic Artisan Tailoring BoP Epic chestpiece!' },
+  bloodvine_leggings: { id: 'bloodvine_leggings', name: 'Bloodvine Leggings', type: 'gear', slot: 'legs', bankTab: 4, rarity: 'rare', sell: 520, icon: `${WH}/inv_pants_cloth_14.jpg`, stats: { raidPower: 84, critChance: 0.12, idleSpeed: 0.08 }, desc: 'Classic ZG-era Tailoring BiS pants!' },
+
+  // === FIRST AID BANDAGES & EXTRA COOKING MEALS ===
+  linen_bandage: { id: 'linen_bandage', name: 'Heavy Linen Bandage', type: 'consumable', consumeSlot: 'bandage', bankTab: 2, rarity: 'common', sell: 6, icon: `${WH}/inv_misc_bandage_18.jpg`, durationMin: 60, effects: { idleSpeed: 0.08, raidPower: 8 }, desc: 'First Aid recovery buff: +8% Idle/Combat Speed & +8 Raid Power for 60 min.' },
+  wool_bandage: { id: 'wool_bandage', name: 'Heavy Wool Bandage', type: 'consumable', consumeSlot: 'bandage', bankTab: 2, rarity: 'common', sell: 14, icon: `${WH}/inv_misc_bandage_17.jpg`, durationMin: 90, effects: { idleSpeed: 0.12, raidPower: 16 }, desc: '+12% Idle/Combat Speed & +16 Raid Power for 90 min.' },
+  silk_bandage: { id: 'silk_bandage', name: 'Heavy Silk Bandage', type: 'consumable', consumeSlot: 'bandage', bankTab: 2, rarity: 'uncommon', sell: 28, icon: `${WH}/inv_misc_bandage_02.jpg`, durationMin: 120, effects: { idleSpeed: 0.16, raidPower: 28, xpBonus: 0.06 }, desc: '+16% Speed, +28 Raid Power & +6% XP for 2h.' },
+  mageweave_bandage: { id: 'mageweave_bandage', name: 'Heavy Mageweave Bandage', type: 'consumable', consumeSlot: 'bandage', bankTab: 2, rarity: 'rare', sell: 52, icon: `${WH}/inv_misc_bandage_20.jpg`, durationMin: 180, effects: { idleSpeed: 0.22, raidPower: 46, xpBonus: 0.1 }, desc: '+22% Speed, +46 Raid Power & +10% XP for 3h.' },
+  runecloth_bandage: { id: 'runecloth_bandage', name: 'Heavy Runecloth Bandage', type: 'consumable', consumeSlot: 'bandage', bankTab: 2, rarity: 'epic', sell: 95, icon: `${WH}/inv_misc_bandage_12.jpg`, durationMin: 240, effects: { idleSpeed: 0.28, raidPower: 74, critChance: 0.08, xpBonus: 0.12 }, desc: 'Artisan First Aid peak recovery buff lasting 4 hours!' },
+  roasted_boar: { id: 'roasted_boar', name: 'Roasted Boar', type: 'consumable', consumeSlot: 'food', bankTab: 2, rarity: 'common', sell: 9, icon: `${WH}/inv_misc_food_14.jpg`, durationMin: 90, effects: { raidPower: 12, idleSpeed: 0.08 }, desc: '+12 Raid Power & +8% Speed for 90 min.' },
+  wolf_steak: { id: 'wolf_steak', name: 'Tender Wolf Steak', type: 'consumable', consumeSlot: 'food', bankTab: 2, rarity: 'uncommon', sell: 38, icon: `${WH}/inv_misc_food_47.jpg`, durationMin: 180, effects: { raidPower: 34, idleSpeed: 0.14, xpBonus: 0.1 }, desc: '+34 Raid Power, +14% Speed & +10% XP for 3h.' },
+  desert_dumplings: { id: 'desert_dumplings', name: 'Smoked Desert Dumplings', type: 'consumable', consumeSlot: 'food', bankTab: 2, rarity: 'epic', sell: 165, icon: `${WH}/inv_misc_food_64.jpg`, durationMin: 360, effects: { raidPower: 98, critChance: 0.12, idleSpeed: 0.2, xpBonus: 0.16 }, desc: 'Classic +20 Strength melee Raid BiS food lasting 6 hours!' },
+
   // === CLASSIC HERBALISM ===
   peacebloom: { id: 'peacebloom', name: 'Peacebloom', type: 'material', bankTab: 2, rarity: 'common', sell: 4, icon: `${WH}/inv_misc_flower_02.jpg`, desc: 'Starter meadow flower.' },
   silverleaf: { id: 'silverleaf', name: 'Silverleaf', type: 'material', bankTab: 2, rarity: 'common', sell: 6, icon: `${WH}/inv_misc_herb_10.jpg`, desc: 'Silvery leaf growing near trees.' },

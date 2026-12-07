@@ -84,7 +84,26 @@ export const PETS = {
     perkLabel: '+45 Raid Power, +10% Boss Dmg & +10% Mat Save',
     effects: { raidPower: 45, raidDmgMult: 0.1, resourceSave: 0.1 },
   },
+
+  // === 12 DEDICATED PROFESSION SKILLING PETS (1/5,000 Drop from Any Action in That Skill!) ===
+  // Passive Profession Boost applies AUTOMATICALLY once collected!
+  pet_mining: { id: 'pet_mining', name: 'Pebble the Rockling', professionId: 'mining', rarity: 'epic', icon: `${WH}/inv_stone_15.jpg`, source: '1/5,000 Rare Drop from any Mining action', perkLabel: 'Passive: +8% Mining Speed & +8% Mining XP (Always Active!)', effects: { idleSpeed: 0.04 }, profBoost: { mining: { speed: 0.08, xp: 0.08 } } },
+  pet_herbalism: { id: 'pet_herbalism', name: 'Lasher Sprout', professionId: 'herbalism', rarity: 'epic', icon: `${WH}/inv_misc_herb_07.jpg`, source: '1/5,000 Rare Drop from any Herbalism action', perkLabel: 'Passive: +8% Herbalism Speed & +8% XP (Always Active!)', effects: { idleSpeed: 0.04 }, profBoost: { herbalism: { speed: 0.08, xp: 0.08 } } },
+  pet_skinning: { id: 'pet_skinning', name: 'Runt Dire Worg', professionId: 'skinning', rarity: 'epic', icon: `${WH}/ability_hunter_pet_wolf.jpg`, source: '1/5,000 Rare Drop from any Skinning action', perkLabel: 'Passive: +8% Skinning Speed & +8% XP (Always Active!)', effects: { critChance: 0.03 }, profBoost: { skinning: { speed: 0.08, xp: 0.08 } } },
+  pet_fishing: { id: 'pet_fishing', name: 'Mr. Pinchy', professionId: 'fishing', rarity: 'epic', icon: `${WH}/inv_misc_fish_14.jpg`, source: '1/5,000 Rare Drop from any Fishing action', perkLabel: 'Passive: +8% Fishing Speed & +8% XP (Always Active!)', effects: { rareLuck: 0.06 }, profBoost: { fishing: { speed: 0.08, xp: 0.08 } } },
+  pet_blacksmithing: { id: 'pet_blacksmithing', name: 'Anvil Emberling', professionId: 'blacksmithing', rarity: 'epic', icon: `${WH}/spell_fire_lavaspawn.jpg`, source: '1/5,000 Rare Drop from any Blacksmithing action', perkLabel: 'Passive: +8% Blacksmithing Speed & +8% XP (Always Active!)', effects: { raidPower: 20 }, profBoost: { blacksmithing: { speed: 0.08, xp: 0.08 } } },
+  pet_leatherworking: { id: 'pet_leatherworking', name: 'Baby Devilsaur', professionId: 'leatherworking', rarity: 'epic', icon: `${WH}/ability_mount_raptor.jpg`, source: '1/5,000 Rare Drop from any Leatherworking action', perkLabel: 'Passive: +8% Leatherworking Speed & +8% XP (Always Active!)', effects: { critChance: 0.04 }, profBoost: { leatherworking: { speed: 0.08, xp: 0.08 } } },
+  pet_tailoring: { id: 'pet_tailoring', name: 'Living Spool of Thread', professionId: 'tailoring', rarity: 'epic', icon: `${WH}/inv_fabric_moonrag_01.jpg`, source: '1/5,000 Rare Drop from any Tailoring action', perkLabel: 'Passive: +8% Tailoring Speed & +8% XP (Always Active!)', effects: { xpBonus: 0.05 }, profBoost: { tailoring: { speed: 0.08, xp: 0.08 } } },
+  pet_engineering: { id: 'pet_engineering', name: 'Lil\' Smoky', professionId: 'engineering', rarity: 'epic', icon: `${WH}/inv_misc_enggizmos_01.jpg`, source: '1/5,000 Rare Drop from any Engineering action', perkLabel: 'Passive: +8% Engineering Speed & +8% XP (Always Active!)', effects: { resourceSave: 0.05 }, profBoost: { engineering: { speed: 0.08, xp: 0.08 } } },
+  pet_alchemy: { id: 'pet_alchemy', name: 'Plague Oozeling', professionId: 'alchemy', rarity: 'epic', icon: `${WH}/inv_potion_25.jpg`, source: '1/5,000 Rare Drop from any Alchemy action', perkLabel: 'Passive: +8% Alchemy Speed & +8% XP (Always Active!)', effects: { resourceSave: 0.05 }, profBoost: { alchemy: { speed: 0.08, xp: 0.08 } } },
+  pet_enchanting: { id: 'pet_enchanting', name: 'Enchanted Broom', professionId: 'enchanting', rarity: 'epic', icon: `${WH}/inv_enchant_shardbrilliantlarge.jpg`, source: '1/5,000 Rare Drop from Disenchanting or Enchanting', perkLabel: 'Passive: +8% Enchanting Speed & +8% XP (Always Active!)', effects: { xpBonus: 0.05 }, profBoost: { enchanting: { speed: 0.08, xp: 0.08 } } },
+  pet_cooking: { id: 'pet_cooking', name: 'Lil\' Ragnaros Chef', professionId: 'cooking', rarity: 'epic', icon: `${WH}/spell_fire_fire.jpg`, source: '1/5,000 Rare Drop from any Cooking action', perkLabel: 'Passive: +8% Cooking Speed & +8% XP (Always Active!)', effects: { raidPower: 18 }, profBoost: { cooking: { speed: 0.08, xp: 0.08 } } },
+  pet_first_aid: { id: 'pet_first_aid', name: 'Argent Medic Squire', professionId: 'first_aid', rarity: 'epic', icon: `${WH}/inv_misc_bandage_12.jpg`, source: '1/5,000 Rare Drop from any First Aid action', perkLabel: 'Passive: +8% First Aid Speed & +8% XP (Always Active!)', effects: { idleSpeed: 0.05 }, profBoost: { first_aid: { speed: 0.08, xp: 0.08 } } },
 };
+
+export const PROFESSION_PET_MAP = Object.fromEntries(
+  Object.values(PETS).filter((p) => p.professionId).map((p) => [p.professionId, p])
+);
 
 export const PET_LIST = Object.values(PETS);
 
