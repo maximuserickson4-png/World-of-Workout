@@ -3,10 +3,10 @@
 import { getAvailableExercises, getExerciseById, CALISTHENICS_LADDERS, calculateBarbellPlates } from '../data/exercises.js';
 import { ALL_PROFESSIONS, PROFESSIONS, skillLevelFromXp } from '../data/professions.js';
 import { getDungeon, getActiveRaidBoss } from '../data/dungeons.js';
-import { WAVE_PHASES, getMaxWaveWeekForLevel, getLiftWaveTarget } from '../engine/wave.js';
+import { WAVE_PHASES, getMaxWaveWeekForLevel, getLiftWaveTarget, buildWarmupRamp } from '../engine/wave.js';
 import { getDailyQuestXpCap } from '../engine/quests.js';
-import { getHeroStats, getProfessionModifiers, isFightingRaid } from '../engine/gameState.js';
-import { getScienceOverloadPlan, isDoubleProgressionExercise } from '../engine/progression.js';
+import { getHeroStats, getProfessionModifiers, isFightingRaid, getIdleDailyCaps, ensureIdleDay } from '../engine/gameState.js';
+import { getScienceOverloadPlan, isDoubleProgressionExercise, getRecommendedRestSec } from '../engine/progression.js';
 import { icon } from './icons.js';
 
 export function renderArtFrame(artUrl, fallbackIcon = 'skull', size = '') {
@@ -107,7 +107,10 @@ export function renderDashboard(state, uiState) {
         uiState.loggerReps = repsVal;
         uiState.loggerLastExId = ex.id;
       }
-      targetHint = `Cycle ${state.wave.cycle} · ${wavePhase.shortLabel} Target: <strong class="text-gold">${wt.targetWeight} lbs × ${wt.targetReps} ${wt.targetReps === 1 ? 'rep (1RM!)' : 'reps'}</strong> · Best 1RM: ${wt.best1RM} lbs`;
+      const doneSets = wt.loggedThisWeek?.sets || 0;
+      targetHint = `Cycle ${state.wave.cycle} · ${wavePhase.shortLabel} Target: <strong class="text-gold">${wt.targetReps === 1 ? `work up to ${wt.targetWeight} lbs × 1` : `3 × ${wt.targetReps} @ ${wt.targetWeight} lbs`}</strong>
+        <div class="text-xs text-muted mt-1">${wt.targetReps === 1 ? 'Single at your estimated max — only if warm-ups move fast.' : 'Last set AMRAP: stop 1–2 reps shy of failure. Extra reps raise your e1RM.'}
+        Training Max ${wt.tm} lbs · Best e1RM ${wt.bestE1RM || '—'} lbs${wt.best1RM ? ` · Tested 1RM ${wt.best1RM} lbs` : ''}${doneSets ? ` · This week: ${doneSets} set${doneSets > 1 ? 's' : ''} (${wt.loggedThisWeek.hitTarget ? '<span class="text-emerald">target hit ✓</span>' : 'target not hit yet'})` : ''}${wt.missStreak ? ` · <span class="text-crimson">Missed last cycle — repeat this TM</span>` : ''}</div>`;
     }
   } else if (ex.category === 'calisthenics') {
     const recReps = sciencePlan?.recommendedReps || ex.defaultReps || 10;
@@ -129,10 +132,17 @@ export function renderDashboard(state, uiState) {
       uiState.loggerMinutes = minsVal;
       uiState.loggerLastExId = ex.id;
     }
-    targetHint = `Endurance Goal: <strong class="text-gold">${defMin} minutes</strong> of ${ex.name}`;
+    targetHint = `Session suggestion: <strong class="text-gold">${defMin} minutes</strong> of ${ex.name}${sciencePlan?.weeklyTarget ? ` · Week: ${sciencePlan.weeklyDone}/${sciencePlan.weeklyTarget} min` : ''}`;
   }
 
   const xpCap = getDailyQuestXpCap(state.character.level);
+  const idleCaps = getIdleDailyCaps(state);
+  const idleDay = ensureIdleDay(state);
+  const smartRestSec = getRecommendedRestSec(ex, Number(repsVal) || 8);
+  const warmups = ex.category === 'weighted' && ex.usesBarbell && (state.preferences.barbellWeight ?? 45) > 0
+    ? buildWarmupRamp(weightVal, state.preferences.barbellWeight ?? 45) : [];
+  const daysSinceExport = state.preferences.lastExportAt ? (now - state.preferences.lastExportAt) / 86400000 : Infinity;
+  const showBackupNudge = state.character.totalSets >= 20 && daysSinceExport > 14;
   const xpPct = Math.min(100, Math.round((state.quests.xpEarnedToday / xpCap) * 100));
 
   const dungeon = getDungeon(state.combat.activeDungeonId);
@@ -171,6 +181,13 @@ export function renderDashboard(state, uiState) {
       </div>
     </div>
 
+    ${showBackupNudge ? `
+      <div class="subcard row-between" style="margin-bottom:12px;border-color:rgba(212,175,55,0.45)">
+        <div class="text-sm">💾 Your progress lives only on this device. ${Number.isFinite(daysSinceExport) ? `Last backup ${Math.floor(daysSinceExport)} days ago.` : 'You haven\'t backed up yet.'}</div>
+        <button class="btn btn-xs btn-primary" id="btn-export-save">Back up now</button>
+      </div>
+    ` : ''}
+
     ${isWeek4 ? `
       <div class="world-buff-banner row-between" style="margin-bottom:14px">
         <div>
@@ -188,7 +205,7 @@ export function renderDashboard(state, uiState) {
         <div class="stat-tile-sub">${hero.rest.status === 'ready' ? `${Math.ceil(hero.rest.hoursRemaining)}h buffer · ${Math.round(hero.rest.idleSpeedMult * 100)}% idle speed` : 'Log 1 set to restore full speed!'}</div>
       </div>
       <div class="stat-tile">
-        <div class="stat-tile-label">24h Quest XP Cap</div>
+        <div class="stat-tile-label">Daily Set XP Cap</div>
         <div class="stat-tile-value" style="font-size:17px">${state.quests.xpEarnedToday} / ${xpCap}</div>
         <div class="bar-wrap sm mt-1"><div class="bar-fill gold" style="width:${xpPct}%"></div></div>
       </div>
@@ -201,6 +218,7 @@ export function renderDashboard(state, uiState) {
         <div class="stat-tile-label">Active Idle Skill</div>
         <div class="stat-tile-value" style="font-size:16px;color:var(--arcane)">${activeProf ? `${activeProf.name} ${skillLevelFromXp(state.professions[activeProf.id].xp, state.professions[activeProf.id].cap)}/${state.professions[activeProf.id].cap}` : 'Idle Stopped'}</div>
         <div class="stat-tile-sub">${activeAct ? `${activeAct.name} (${Math.round(activeProfMods.speedMult * 100)}% spd)` : 'Pick a profession to start'}</div>
+        <div class="stat-tile-sub" title="Idle combat earns at most 10% of a workout per day">Idle today: ${idleDay.xp}/${idleCaps.xp} XP · ${idleDay.gold}/${idleCaps.gold}g</div>
       </div>
     </div>
 
@@ -276,6 +294,9 @@ export function renderDashboard(state, uiState) {
           <div id="plate-calc-mount">
             ${renderPlateCalcHtml(weightVal, state.preferences.barbellWeight ?? 45)}
           </div>
+          ${warmups.length ? `
+            <div class="text-xs text-muted">🔥 Warm-up ramp: ${warmups.map((w) => `<strong class="text-main">${w.weight}×${w.reps}</strong>`).join(' → ')} → work sets</div>
+          ` : ''}
         ` : ex.category === 'calisthenics' ? `
           <div>
             <label class="field-label" for="dash-reps">Reps Completed This Set</label>
@@ -331,10 +352,16 @@ export function renderDashboard(state, uiState) {
               `).join('')}
               <input id="input-custom-rest" class="input" type="number" min="10" max="600" style="width:74px;padding:4px 7px;font-size:12px" value="${state.preferences.restTimerSec || 90}" title="Custom rest seconds" />
             </div>
-            <label class="row text-xs text-muted" style="cursor:pointer;gap:5px">
-              <input type="checkbox" id="chk-rest-autostart" ${state.preferences.restAutoStart ? 'checked' : ''} />
-              Auto-start on log
-            </label>
+            <div class="stack-sm">
+              <label class="row text-xs text-muted" style="cursor:pointer;gap:5px">
+                <input type="checkbox" id="chk-rest-autostart" ${state.preferences.restAutoStart ? 'checked' : ''} />
+                Auto-start on log
+              </label>
+              <label class="row text-xs text-muted" style="cursor:pointer;gap:5px" title="Heavy ≤5-rep sets: 3 min · compounds: 2.5 min · accessories & calisthenics: 90s">
+                <input type="checkbox" id="chk-smart-rest" ${state.preferences.smartRest !== false ? 'checked' : ''} />
+                Smart rest${ex.category !== 'cardio' ? ` (${formatRestClock(smartRestSec)} for this set)` : ''}
+              </label>
+            </div>
           </div>
         </div>
 

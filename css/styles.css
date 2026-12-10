@@ -1297,3 +1297,7 @@ button {
   .grid-2, .grid-3, .paperdoll-grid, .paperdoll-bottom { grid-template-columns: 1fr; }
   #toast-container { bottom: 76px; right: 10px; left: 10px; max-width: none; }
 }
+
+/* Progress chart: selected point */
+.chart-pt.selected .chart-dot { stroke: rgba(244, 211, 108, 0.45); stroke-width: 8; }
+.chart-pt:hover .chart-dot { stroke: rgba(244, 211, 108, 0.3); stroke-width: 6; }

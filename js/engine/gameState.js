@@ -13,11 +13,52 @@ import { PROFESSIONS, skillLevelFromXp, getNextTier, xpForSkillLevel, getSkillDi
 import { DUNGEONS, CLASSIC_RAIDS, QUESTING_ZONES, getDungeon, getRaid, getActiveRaidBoss, isRaidUnlocked, getQuestingZone } from '../data/dungeons.js';
 import { TALENT_TREES, getTotalTalentPointsForLevel, getSpentTalentPoints, getPointsInTree, computeTalentBonuses } from '../data/talents.js';
 import { PETS, PET_LIST, PROFESSION_PET_MAP, evaluateAchievements } from '../data/petsAndAchievements.js';
-import { WAVE_PHASES, getMaxWaveWeekForLevel, buildInitialLiftWave, rollLiftToNextCycle, roundTo5 } from './wave.js';
+import { WAVE_PHASES, getMaxWaveWeekForLevel, buildInitialLiftWave, rollLiftToNextCycle, roundTo5, migrateLiftState, recordWaveSet, setLiftTM, estimate1RM } from './wave.js';
 import { getTodayKey, getDailyQuestXpCap, generateDailyQuests } from './quests.js';
 import { recordExerciseSessionSet, isDoubleProgressionExercise } from './progression.js';
 
 export const SAVE_KEY = 'world_of_workout_save_v1';
+export const BACKUP_KEY = 'world_of_workout_backup_v1';
+export const WORKOUT_HISTORY_MAX = 1500;
+
+// Strip characters that could inject HTML when user-typed text is rendered via innerHTML.
+export function sanitizeText(str, maxLen = 60) {
+  return String(str ?? '').replace(/[<>"'`&]/g, '').trim().slice(0, maxLen);
+}
+
+// === IDLE = ~10% OF A WORKOUT ===
+// A "reference workout" is ~15 working sets. Idle combat (zones + idle dungeons) can earn at most
+// 10% of that workout's Hero XP, gold and boss damage per day. Professions keep running normally.
+export const IDLE_SHARE = 0.10;
+const REFERENCE_WORKOUT_SETS = 15;
+
+export function getIdleDailyCaps(state) {
+  const lvl = state.character.level;
+  const hero = getHeroStats(state);
+  const setXp = 32 + lvl * 3;
+  const setDmg = 58 + 40 + hero.raidPower * 0.95;
+  const workoutGold = 3 * (48 + lvl * 5) + (85 + lvl * 8); // a full day of daily quests
+  return {
+    xp: Math.round(REFERENCE_WORKOUT_SETS * setXp * IDLE_SHARE),
+    gold: Math.round(workoutGold * IDLE_SHARE),
+    dmg: Math.round(REFERENCE_WORKOUT_SETS * setDmg * IDLE_SHARE),
+  };
+}
+
+export function ensureIdleDay(state) {
+  const today = getTodayKey();
+  if (!state.idle.today || state.idle.today.dateKey !== today) {
+    state.idle.today = { dateKey: today, xp: 0, gold: 0, dmg: 0 };
+  }
+  return state.idle.today;
+}
+
+function takeIdleBudget(state, kind, amount, caps) {
+  const day = ensureIdleDay(state);
+  const granted = Math.max(0, Math.min(amount, caps[kind] - day[kind]));
+  day[kind] += granted;
+  return granted;
+}
 export const BANK_MAX_SLOTS = 100;
 export const BANK_MAX_STACK = 9999;
 
@@ -32,20 +73,24 @@ export const DEFAULT_BANK_TABS = [
   'Raid Vault',
 ];
 
+const CHAR_XP_TABLE = (() => {
+  const t = [0, 0];
+  let total = 0;
+  for (let l = 1; l < 60; l++) {
+    total += Math.floor(210 * Math.pow(l, 1.38) + 115 * l);
+    t[l + 1] = total;
+  }
+  return t;
+})();
+
 export function xpForCharLevel(level) {
   if (level <= 1) return 0;
-  let total = 0;
-  for (let l = 1; l < level; l++) {
-    total += Math.floor(210 * Math.pow(l, 1.38) + 115 * l);
-  }
-  return total;
+  return CHAR_XP_TABLE[Math.min(60, Math.floor(level))];
 }
 
 export function charLevelFromXp(xp) {
   let lvl = 1;
-  while (lvl < 60 && xp >= xpForCharLevel(lvl + 1)) {
-    lvl++;
-  }
+  while (lvl < 60 && xp >= CHAR_XP_TABLE[lvl + 1]) lvl++;
   return lvl;
 }
 
@@ -88,7 +133,7 @@ export function createDefaultState() {
   const firstRaid = CLASSIC_RAIDS[0]; // BFD Lv.25 Raid!
 
   return {
-    version: 3,
+    version: 4,
     onboarded: false,
     lastTickAt: Date.now(),
     character: {
@@ -116,6 +161,8 @@ export function createDefaultState() {
       selectedEmpowerProf: 'mining',
       restTimerSec: 90,
       restAutoStart: true,
+      smartRest: true,
+      lastExportAt: 0,
       barbellWeight: 45,
     },
     customExercises: [],
@@ -159,6 +206,7 @@ export function createDefaultState() {
       zoneMobMaxHp: QUESTING_ZONES[0].mobs[0].hp,
       actionProgressMs: 0,
       recentLoot: [], // [{ text, time }]
+      today: { dateKey: getTodayKey(), xp: 0, gold: 0, dmg: 0 },
     },
     equipment: createEmptyEquipment(),
     enchants: {},
@@ -212,15 +260,34 @@ function migrateSave(parsed, def) {
     }
     m.version = 3;
   }
+  if ((m.version || 1) < 4) {
+    // Training-Max wave model: lifts are migrated in loadState (needs exercise metadata)
+    m.version = 4;
+  }
   return m;
+}
+
+function parseSaveOrNull(raw) {
+  if (!raw) return null;
+  try {
+    const p = JSON.parse(raw);
+    return p && p.character && p.wave ? p : null;
+  } catch { return null; }
 }
 
 export function loadState() {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    let raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return createDefaultState();
+    let parsedRaw = parseSaveOrNull(raw);
+    if (!parsedRaw) {
+      // Main save is corrupt — fall back to the daily backup slot instead of wiping progress
+      parsedRaw = parseSaveOrNull(localStorage.getItem(BACKUP_KEY));
+      if (!parsedRaw) return createDefaultState();
+      console.warn('Main save unreadable; restored from daily backup.');
+    }
     const def = createDefaultState();
-    const parsed = migrateSave(JSON.parse(raw), def);
+    const parsed = migrateSave(parsedRaw, def);
 
     const merged = {
       ...def,
@@ -280,6 +347,18 @@ export function loadState() {
       }
     }
 
+    // Migrate every lift onto the Training-Max model (no-op for already-migrated lifts)
+    for (const [id, lift] of Object.entries(merged.wave.lifts)) {
+      merged.wave.lifts[id] = migrateLiftState(lift, getExerciseById(merged, id));
+    }
+
+    // Sanitize user-typed text (also protects against hand-edited imported saves)
+    merged.character.name = sanitizeText(merged.character.name, 28) || 'Hero of Azeroth';
+    merged.character.title = sanitizeText(merged.character.title, 60);
+    merged.customExercises = merged.customExercises.map((ce) => ({ ...ce, name: sanitizeText(ce.name, 42) || 'Custom Exercise' }));
+    merged.bank.tabs = merged.bank.tabs.map((t, i) => sanitizeText(t, 22) || DEFAULT_BANK_TABS[i]);
+
+    ensureIdleDay(merged);
     ensureDailyReset(merged);
     evaluateAchievements(merged);
     return merged;
@@ -289,11 +368,23 @@ export function loadState() {
   }
 }
 
+// Returns true on success. Also rotates a once-per-day backup copy of the previous save.
 export function saveState(state) {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+    const json = JSON.stringify(state);
+    const today = getTodayKey();
+    if (localStorage.getItem('world_of_workout_backup_date') !== today) {
+      const prev = localStorage.getItem(SAVE_KEY);
+      if (prev && parseSaveOrNull(prev)) {
+        localStorage.setItem(BACKUP_KEY, prev);
+        localStorage.setItem('world_of_workout_backup_date', today);
+      }
+    }
+    localStorage.setItem(SAVE_KEY, json);
+    return true;
   } catch (err) {
     console.error('Failed to save state:', err);
+    return false;
   }
 }
 
@@ -778,7 +869,7 @@ export function sellItem(state, itemId, qty = 1) {
 
 // === CUSTOM EXERCISE BUILDER & PROGRESSION MODE TOGGLE ===
 export function addCustomExercise(state, { name, category, equipment, startValue, usesBarbell, useDoubleProg }) {
-  const cleanName = String(name || '').trim().slice(0, 42);
+  const cleanName = sanitizeText(name, 42);
   if (!cleanName) return { ok: false, msg: 'Please enter an exercise name.' };
   const id = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const eq = equipment || 'bodyweight';
@@ -1070,21 +1161,24 @@ export function logWorkoutEntry(state, payload) {
 
     if (!state.wave.lifts[ex.id]) state.wave.lifts[ex.id] = buildInitialLiftWave(ex.default10RM || 95);
     const lift = state.wave.lifts[ex.id];
-    const targetWeight = lift.targets[week];
+    const setE1RM = Math.round(estimate1RM(weight, reps));
 
-    if (!isDoubleProgressionExercise(state, ex) && weight >= targetWeight && reps >= targetReps) hitWaveTarget = true;
-
-    const existing = lift.logged[week];
-    if (!existing || weight > existing.weight || (weight === existing.weight && reps > existing.reps)) {
-      lift.logged[week] = { weight, reps, hitTarget: hitWaveTarget, date: now };
+    if (!isDoubleProgressionExercise(state, ex)) {
+      hitWaveTarget = recordWaveSet(lift, week, weight, reps, targetReps, now).hit;
     }
 
-    if (week === 4 && state.character.level >= 25 && reps >= 1 && weight > (lift.best1RM || 0)) {
+    // PRs: a tested single heavier than ever (any week), or a new best estimated 1RM (≤12 reps)
+    const prevBestE1 = lift.bestE1RM || 0;
+    const tested1RMPR = reps === 1 && weight > (lift.best1RM || 0) && lift.best1RM > 0;
+    const e1rmPR = reps <= 12 && setE1RM > prevBestE1;
+    if (reps === 1) lift.best1RM = Math.max(lift.best1RM || 0, weight);
+    if (reps <= 12) lift.bestE1RM = Math.max(prevBestE1, setE1RM);
+
+    if (tested1RMPR || e1rmPR) {
       isPR = true;
-      lift.best1RM = weight;
       state.character.totalPRs += 1;
-      baseXp += 85;
-      baseDamage += 120;
+      baseXp += week === 4 ? 85 : 50;
+      baseDamage += week === 4 ? 120 : 70;
     } else if (hitWaveTarget) {
       baseXp += 22;
       baseDamage += 32;
@@ -1160,7 +1254,7 @@ export function logWorkoutEntry(state, payload) {
     isPR,
     empoweredProf: empoweredProfName,
   });
-  state.workoutHistory = state.workoutHistory.slice(0, 60);
+  state.workoutHistory = state.workoutHistory.slice(0, WORKOUT_HISTORY_MAX);
 
   const newAchs = evaluateAchievements(state);
   return {
@@ -1184,7 +1278,8 @@ export function claimDailyQuest(state, questId) {
 
   const hero = getHeroStats(state);
   const xpMult = state.character.classId === 'priest' ? 1.2 : 1.0;
-  const xpResult = awardCharXp(state, Math.round(q.xpReward * xpMult), true);
+  // Quest claims are limited to 4/day already, so they bypass the per-set daily XP cap
+  const xpResult = awardCharXp(state, Math.round(q.xpReward * xpMult), false);
   const gold = Math.round(q.goldReward * (1 + (hero.goldBonus || 0)));
   state.character.gold += gold;
 
@@ -1245,8 +1340,14 @@ export function advanceGlobalWaveWeek(state) {
   const completedCycle = state.wave.cycle;
   const hadWeek4 = maxWeek === 4;
   const nextLifts = {};
+  const outcomes = [];
   for (const [id, lift] of Object.entries(state.wave.lifts)) {
-    nextLifts[id] = rollLiftToNextCycle(lift, completedCycle, hadWeek4);
+    const ex = getExerciseById(state, id);
+    const res = rollLiftToNextCycle(lift, completedCycle, hadWeek4, ex);
+    nextLifts[id] = res.lift;
+    if (res.outcome !== 'untrained' && ex && !isDoubleProgressionExercise(state, ex)) {
+      outcomes.push({ id, name: ex.name, outcome: res.outcome, reason: res.reason, fromTM: res.fromTM, toTM: res.toTM });
+    }
   }
   state.wave.lifts = nextLifts;
   state.wave.cycle += 1;
@@ -1254,7 +1355,7 @@ export function advanceGlobalWaveWeek(state) {
   state.wave.weekStartedAt = Date.now();
   state.quests.daily = generateDailyQuests(state, state.wave.cycle * 31);
   const newAchs = evaluateAchievements(state);
-  return { newCycle: true, hadWeek4, cycle: state.wave.cycle, week: 1, maxWeek, phase: WAVE_PHASES[1], newAchs };
+  return { newCycle: true, hadWeek4, cycle: state.wave.cycle, week: 1, maxWeek, phase: WAVE_PHASES[1], newAchs, outcomes };
 }
 
 export function ascendCalisthenicsLadder(state, ladderId) {
@@ -1367,7 +1468,7 @@ export function getIdleBarSummary(state, now = Date.now()) {
       active: true,
       mode: 'zone',
       title: `Idle Zone: ${z.name} — ${mob.name}`,
-      subtitle: `Mob HP: ${state.idle.zoneMobHp}/${state.idle.zoneMobMaxHp} · Reduced Idle XP`,
+      subtitle: (() => { const c = getIdleDailyCaps(state); const d = ensureIdleDay(state); return `Mob HP: ${state.idle.zoneMobHp}/${state.idle.zoneMobMaxHp} · Idle XP ${d.xp}/${c.xp} · Gold ${d.gold}/${c.gold} today`; })(),
       color: '#4ade80',
       iconName: 'sword',
       progressPct: pct,
@@ -1386,7 +1487,7 @@ export function getIdleBarSummary(state, now = Date.now()) {
       active: true,
       mode: 'dungeon',
       title: `Idle Dungeon: ${d.name} — ${enc.name}`,
-      subtitle: `Boss HP: ${state.combat.encounterHp}/${state.combat.encounterMaxHp} · Enc ${(state.combat.encounterIndex || 0) + 1}/${d.encounters.length}`,
+      subtitle: (() => { const c = getIdleDailyCaps(state); const t = ensureIdleDay(state); return t.dmg >= c.dmg ? `Idle energy spent for today (10% of a workout) — log a set to keep fighting!` : `Boss HP: ${state.combat.encounterHp}/${state.combat.encounterMaxHp} · Idle dmg ${t.dmg}/${c.dmg} today`; })(),
       color: '#f59e0b',
       iconName: 'skull',
       progressPct: pct,
@@ -1427,6 +1528,7 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
 
     summary.professionName = zone.name;
     summary.actionName = 'Outdoor Mob Farming';
+    const caps = getIdleDailyCaps(state);
 
     const idleDps = Math.max(12, Math.round((14 + hero.raidPower * 0.42) * (1 + hero.critChance * 0.4)));
     let kills = 0;
@@ -1437,13 +1539,13 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
       if (state.idle.zoneMobHp <= 0) {
         kills++;
         const [gMin, gMax] = mob.gold;
-        const g = Math.round((gMin + Math.floor(Math.random() * (gMax - gMin + 1))) * (1 + (hero.goldBonus || 0)));
+        const g = takeIdleBudget(state, 'gold', Math.round((gMin + Math.floor(Math.random() * (gMax - gMin + 1))) * (1 + (hero.goldBonus || 0))), caps);
         state.character.gold += g;
         summary.goldGained += g;
 
-        // Much reduced Hero XP from outdoor idle mobs (real Workouts & Quests are primary leveling!)
-        const mobXp = Math.max(1, Math.round(mob.xp * hero.rest.xpMult));
-        awardCharXp(state, mobXp, false);
+        // Idle Hero XP is capped at 10% of a reference workout per day (workouts stay king!)
+        const mobXp = takeIdleBudget(state, 'xp', Math.max(1, Math.round(mob.xp * hero.rest.xpMult)), caps);
+        if (mobXp > 0) awardCharXp(state, mobXp, false);
         summary.xpGained += mobXp;
 
         for (const drop of rollLoot(zone.drops, hero.rareLuck)) {
@@ -1484,13 +1586,18 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
 
     summary.professionName = dungeon.name;
     summary.actionName = 'Idle Dungeon Delve';
+    const caps = getIdleDailyCaps(state);
 
     const idleDps = Math.max(14, Math.round((16 + hero.raidPower * 0.38) * (1 + hero.critChance * 0.4)));
     let clears = 0;
+    let swingsDone = 0;
 
     for (let i = 0; i < swings; i++) {
-      const enc = dungeon.encounters[state.combat.encounterIndex || 0] || dungeon.encounters[0];
-      state.combat.encounterHp = Math.max(0, state.combat.encounterHp - idleDps);
+      // Idle damage budget: 10% of a reference workout's damage per day
+      const hit = takeIdleBudget(state, 'dmg', idleDps, caps);
+      if (hit <= 0) { summary.idleCapped = true; break; }
+      swingsDone++;
+      state.combat.encounterHp = Math.max(0, state.combat.encounterHp - hit);
       if (state.combat.encounterHp <= 0) {
         const nextIdx = (state.combat.encounterIndex || 0) + 1;
         if (nextIdx < dungeon.encounters.length) {
@@ -1501,13 +1608,13 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
           clears++;
           state.character.dungeonsCleared += 1;
           const [gMin, gMax] = dungeon.rewards.gold;
-          const g = Math.round((gMin + Math.floor(Math.random() * (gMax - gMin + 1))) * (1 + (hero.goldBonus || 0)));
+          const g = takeIdleBudget(state, 'gold', Math.round((gMin + Math.floor(Math.random() * (gMax - gMin + 1))) * (1 + (hero.goldBonus || 0))), caps);
           state.character.gold += g;
           summary.goldGained += g;
 
-          // Idle dungeon clears give reduced Hero XP (35% of workout-powered clear XP) so workouts stay king!
-          const idleClearXp = Math.max(8, Math.round(dungeon.rewards.charXp * 0.35));
-          awardCharXp(state, idleClearXp, false);
+          // Idle dungeon clears pay Hero XP from the same 10%-of-a-workout daily idle budget
+          const idleClearXp = takeIdleBudget(state, 'xp', Math.round(dungeon.rewards.charXp * IDLE_SHARE), caps);
+          if (idleClearXp > 0) awardCharXp(state, idleClearXp, false);
           summary.xpGained += idleClearXp;
 
           for (const [id, q] of Object.entries(dungeon.rewards.guaranteed || {})) {
@@ -1535,7 +1642,7 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
     }
 
     state.idle.actionProgressMs = totalProg - swings * swingMs;
-    summary.actionsCompleted = swings;
+    summary.actionsCompleted = swingsDone;
     return summary;
   }
 
@@ -1669,7 +1776,9 @@ export function selectRaid(state, raidId, bossIdx = null) {
   return { ok: true, msg: `Targeted ${r.bosses[idx].name} in ${r.name}!` };
 }
 
-export function adjustLiftTarget(state, exerciseId, week, newWeight) {
-  if (!state.wave.lifts[exerciseId]) return;
-  state.wave.lifts[exerciseId].targets[week] = roundTo5(newWeight);
+// Manual override: shift the Training Max (moves every week's target together)
+export function adjustLiftTM(state, exerciseId, delta) {
+  const lift = state.wave.lifts[exerciseId];
+  if (!lift) return;
+  setLiftTM(lift, Math.max(20, (lift.tm || 100) + delta));
 }

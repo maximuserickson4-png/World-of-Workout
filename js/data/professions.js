@@ -18,21 +18,31 @@ export function getNextTier(currentCap) {
   return PROFESSION_TIERS[idx + 1];
 }
 
+// Cumulative XP table, built once (lookups were O(level²) and froze phones during offline catch-up).
+const SKILL_XP_TABLE = (() => {
+  const t = [0, 0];
+  let total = 0;
+  for (let l = 1; l < 300; l++) {
+    total += Math.floor(28 * Math.pow(l, 1.32) + 18 * l);
+    t[l + 1] = total;
+  }
+  return t;
+})();
+
 export function xpForSkillLevel(level) {
   if (level <= 1) return 0;
-  let total = 0;
-  for (let l = 1; l < level; l++) {
-    total += Math.floor(28 * Math.pow(l, 1.32) + 18 * l);
-  }
-  return total;
+  return SKILL_XP_TABLE[Math.min(300, Math.floor(level))];
 }
 
 export function skillLevelFromXp(xp, cap = 300) {
-  let lvl = 1;
-  while (lvl < cap && xp >= xpForSkillLevel(lvl + 1)) {
-    lvl++;
+  // Binary search over the cumulative table
+  let lo = 1;
+  let hi = Math.min(300, cap);
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (xp >= SKILL_XP_TABLE[mid]) lo = mid; else hi = mid - 1;
   }
-  return lvl;
+  return lo;
 }
 
 // Authentic Classic WoW Difficulty Color & XP Falloff!

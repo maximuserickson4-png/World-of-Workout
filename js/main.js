@@ -45,8 +45,10 @@ import {
   equipTitle,
   selectDungeon,
   selectRaid,
-  adjustLiftTarget,
+  adjustLiftTM,
 } from './engine/gameState.js';
+import { getExerciseById } from './data/exercises.js';
+import { getRecommendedRestSec } from './engine/progression.js';
 import { icon } from './ui/icons.js';
 import { createOnboardingDraft, applyOnboardingDraft, renderOnboarding } from './ui/onboarding.js';
 import { renderDashboard, renderPlateCalcHtml, formatRestClock } from './ui/dashboard.js';
@@ -64,11 +66,21 @@ const modalRoot = document.getElementById('modal-root');
 const tooltipEl = document.getElementById('wow-tooltip');
 
 let state = loadState();
+let saveFailWarned = false;
+function persist() {
+  const ok = saveState(state);
+  if (!ok && !saveFailWarned) {
+    saveFailWarned = true;
+    showToast('⚠ <strong>Could not save progress</strong> (device storage full or blocked). Export a backup from Hero, Gear & Bank!', 'gold');
+  }
+  return ok;
+}
 let onboardingDraft = createOnboardingDraft(state);
 
 const uiState = {
   view: 'dashboard',
   sidebarOpen: false,
+  progressExId: null,
   charTab: 'gear',
   waveTab: 'wave',
   raidsTab: 'dungeons',
@@ -210,9 +222,10 @@ function processOfflineCatchup() {
   if (!state.onboarded || elapsed < 20000) return;
 
   const summary = stepIdleProgress(state, elapsed, now);
-  saveState(state);
+  persist();
 
-  if (summary.actionsCompleted > 0) {
+  // Short absences (e.g. phone locked between sets) are processed silently
+  if (summary.actionsCompleted > 0 && elapsed >= 10 * 60000) {
     const minsAway = Math.round(Math.min(elapsed, 24 * 3600000) / 60000);
     const timeStr = minsAway >= 60 ? `${(minsAway / 60).toFixed(1)} hours` : `${minsAway} minutes`;
     const itemsHtml = Object.entries(summary.itemsGained)
@@ -228,6 +241,7 @@ function processOfflineCatchup() {
           <div class="row-between text-sm"><span>${summary.professionName} XP Gained:</span><strong class="text-emerald">+${summary.xpGained.toLocaleString()} XP</strong></div>
           ${summary.petDropped ? `<div class="text-sm rarity-epic fw-700">🐾 Rare Pet Found: ${summary.petDropped.name}!</div>` : ''}
           ${summary.stoppedReason ? `<div class="text-xs text-crimson">Paused: ${summary.stoppedReason}</div>` : ''}
+          ${summary.idleCapped ? `<div class="text-xs text-gold">Idle energy spent for today (idle earns 10% of a workout). Log a set to keep the fight going!</div>` : ''}
         </div>
         ${itemsHtml ? `<div class="mt-2"><div class="field-label">Loot & Crafted Items</div><div class="row-wrap">${itemsHtml}</div></div>` : ''}
       `
@@ -478,6 +492,7 @@ setInterval(() => {
       rt.running = false;
       rt.finished = true;
       playRestDoneChime();
+      try { navigator.vibrate?.([200, 100, 200]); } catch { /* ignore */ }
       showToast('🔔 <strong>Rest Timer Complete!</strong> Step up for your next set!', 'emerald');
       if (uiState.view === 'dashboard') render();
     }
@@ -501,7 +516,7 @@ setInterval(() => {
     if (gLoot && idleBar.recentLoot?.[0]) gLoot.textContent = `🎁 ${idleBar.recentLoot[0].text}`;
 
     if (summary.actionsCompleted > 0 || summary.stoppedReason) {
-      saveState(state);
+      persist();
       lastSaveAt = now;
       if (summary.petDropped) {
         showToast(`🐾 <strong>1/5,000 SKILLING PET FOUND!</strong> You discovered <strong>${summary.petDropped.name}</strong>!`, 'legendary');
@@ -528,7 +543,7 @@ setInterval(() => {
   }
 
   if (now - lastSaveAt > 15000) {
-    saveState(state);
+    persist();
     lastSaveAt = now;
   }
 }, 250);
@@ -551,6 +566,16 @@ appEl.addEventListener('mouseleave', hideTooltip);
 
 // === CLICK EVENT DELEGATION ===
 appEl.addEventListener('click', (e) => {
+  // --- PROGRESS CHART: tap/click a point to read it ---
+  const chartPt = e.target.closest('[data-chart-pt]');
+  if (chartPt) {
+    const out = document.getElementById('chart-readout');
+    if (out) out.textContent = chartPt.dataset.chartPt;
+    appEl.querySelectorAll('[data-chart-pt].selected').forEach((n) => n.classList.remove('selected'));
+    chartPt.classList.add('selected');
+    return;
+  }
+
   const target = e.target.closest('button, [data-nav], [data-ob-class], [data-ob-equip], [data-ob-pref]');
   if (!target) {
     if (e.target.id === 'sidebar-backdrop') { uiState.sidebarOpen = false; render(); }
@@ -578,7 +603,7 @@ appEl.addEventListener('click', (e) => {
     }
     if (target.dataset.obFinish) {
       applyOnboardingDraft(state, onboardingDraft);
-      saveState(state);
+      persist();
       showToast(`Welcome to Azeroth, <strong>${state.character.name}</strong>!`, 'emerald');
       render({ resetMainScroll: true }); return;
     }
@@ -616,7 +641,7 @@ appEl.addEventListener('click', (e) => {
 
   if (target.dataset.setBarWeight !== undefined) {
     state.preferences.barbellWeight = Number(target.dataset.setBarWeight);
-    saveState(state);
+    persist();
     refreshPlateCalcLive();
     return;
   }
@@ -647,7 +672,7 @@ appEl.addEventListener('click', (e) => {
   if (target.dataset.restPreset) {
     const sec = Number(target.dataset.restPreset) || 90;
     state.preferences.restTimerSec = sec;
-    saveState(state);
+    persist();
     startRestTimer(sec);
     render(); return;
   }
@@ -662,8 +687,16 @@ appEl.addEventListener('click', (e) => {
 
     const res = logWorkoutEntry(state, { exerciseId: exId, weight, reps, minutes, empowerProfId });
     if (res.ok) {
-      saveState(state);
-      if (state.preferences.restAutoStart) startRestTimer();
+      persist();
+      if (state.preferences.restAutoStart) {
+        const loggedEx = getExerciseById(state, exId);
+        if (state.preferences.smartRest !== false) {
+          const sec = getRecommendedRestSec(loggedEx, reps || 8);
+          if (sec > 0) startRestTimer(sec);
+        } else if (loggedEx?.category !== 'cardio') {
+          startRestTimer();
+        }
+      }
 
       const xpNote = res.xpResult.capped ? `+${res.xpResult.granted} XP (24h cap)` : `+${res.xpResult.granted} XP`;
       const hitEvt = res.combatEvents.find((ev) => ev.type === 'damage');
@@ -703,7 +736,7 @@ appEl.addEventListener('click', (e) => {
   if (target.dataset.claimQuest) {
     const res = claimDailyQuest(state, target.dataset.claimQuest);
     if (res.ok) {
-      saveState(state);
+      persist();
       showToast(`📜 <strong>Quest Claimed!</strong> +${res.xpResult.granted} XP, +${res.gold}g${res.lootNames.length ? `, ${res.lootNames.join(', ')}` : ''}`, 'gold');
       notifyAchievements(res.xpResult.newAchs);
       render();
@@ -720,7 +753,7 @@ appEl.addEventListener('click', (e) => {
     if ((state.quests.rerollsUsed || 0) < 2) {
       state.quests.rerollsUsed = (state.quests.rerollsUsed || 0) + 1;
       state.quests.daily = generateDailyQuests(state, state.quests.rerollsUsed * 97);
-      saveState(state); showToast('Daily Quests refreshed!', 'gold'); render();
+      persist(); showToast('Daily Quests refreshed!', 'gold'); render();
     }
     return;
   }
@@ -729,50 +762,50 @@ appEl.addEventListener('click', (e) => {
     if (!rq) return;
     if (rq.quickAction.type === 'log_weighted') { uiState.view = 'dashboard'; render({ resetMainScroll: true }); return; }
     const res = completeRepeatableQuest(state, rq);
-    saveState(state);
+    persist();
     showToast(`✓ <strong>${rq.title}</strong> completed! +${res.xpResult.granted} XP & +${rq.goldReward}g`, 'emerald');
     notifyAchievements(res.newAchs);
     render(); return;
   }
   if (target.dataset.selectEmpower) {
     state.preferences.selectedEmpowerProf = target.dataset.selectEmpower;
-    saveState(state); showToast(`⚡ Next workout will empower <strong>${PROFESSIONS[target.dataset.selectEmpower]?.name}</strong>!`, 'gold'); render(); return;
+    persist(); showToast(`⚡ Next workout will empower <strong>${PROFESSIONS[target.dataset.selectEmpower]?.name}</strong>!`, 'gold'); render(); return;
   }
   if (target.dataset.empowerAndLog) {
     state.preferences.selectedEmpowerProf = target.dataset.empowerAndLog;
-    saveState(state); uiState.view = 'dashboard'; showToast(`⚡ Log any set to empower <strong>${PROFESSIONS[target.dataset.empowerAndLog]?.name}</strong>!`, 'gold'); render({ resetMainScroll: true }); return;
+    persist(); uiState.view = 'dashboard'; showToast(`⚡ Log any set to empower <strong>${PROFESSIONS[target.dataset.empowerAndLog]?.name}</strong>!`, 'gold'); render({ resetMainScroll: true }); return;
   }
 
   // --- PROFESSIONS & AUTHENTIC ENCHANTING ---
   if (target.dataset.upgradeProfTier) {
     const res = upgradeProfessionTier(state, target.dataset.upgradeProfTier);
-    saveState(state);
+    persist();
     showToast(res.msg, res.ok ? 'legendary' : 'gold');
     notifyAchievements(res.newAchs);
     render(); return;
   }
   if (target.dataset.directEnchant) {
     const res = performDirectEnchant(state, target.dataset.directEnchant);
-    saveState(state);
+    persist();
     showToast(res.msg, res.ok ? 'epic' : 'gold');
     notifyAchievements(res.newAchs);
     render(); return;
   }
   if (target.dataset.startIdleProf && target.dataset.startIdleAction) {
     startIdleProfession(state, target.dataset.startIdleProf, target.dataset.startIdleAction);
-    saveState(state); render(); return;
+    persist(); render(); return;
   }
   if (target.dataset.startIdleZone) {
     const res = startIdleZone(state, target.dataset.startIdleZone);
-    saveState(state); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
   }
   if (target.dataset.startIdleDungeon) {
     const res = startIdleDungeon(state, target.dataset.startIdleDungeon);
-    saveState(state); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
   }
   if (target.id === 'btn-stop-idle' || target.dataset.stopIdle) {
     stopIdleActivity(state);
-    saveState(state); render(); return;
+    persist(); render(); return;
   }
 
   // --- WAVE, SCIENCE DOUBLE PROGRESSION & CUSTOM EXERCISES ---
@@ -787,32 +820,40 @@ appEl.addEventListener('click', (e) => {
     const res = addCustomExercise(state, { name, category, equipment, startValue, usesBarbell, useDoubleProg });
     if (res.ok) {
       state.quests.daily = generateDailyQuests(state, Date.now() % 1000);
-      saveState(state); showToast(res.msg, 'emerald'); render();
+      persist(); showToast(res.msg, 'emerald'); render();
     } else showToast(res.msg, 'gold');
     return;
   }
   if (target.dataset.deleteCustomEx) {
-    deleteCustomExercise(state, target.dataset.deleteCustomEx); saveState(state); showToast('Custom exercise removed.', 'gold'); render(); return;
+    deleteCustomExercise(state, target.dataset.deleteCustomEx); persist(); showToast('Custom exercise removed.', 'gold'); render(); return;
   }
   if (target.dataset.toggleRosterEx) {
-    toggleExerciseInRoster(state, target.dataset.toggleRosterEx); saveState(state); render(); return;
+    toggleExerciseInRoster(state, target.dataset.toggleRosterEx); persist(); render(); return;
   }
   if (target.dataset.toggleDp) {
-    toggleExerciseDoubleProg(state, target.dataset.toggleDp); saveState(state); render(); return;
+    toggleExerciseDoubleProg(state, target.dataset.toggleDp); persist(); render(); return;
   }
   if (target.id === 'btn-advance-wave') {
+    const daysIn = Math.floor((Date.now() - (state.wave.weekStartedAt || Date.now())) / 86400000);
+    if (daysIn < 5 && !confirm(`You're only ${daysIn + 1} day${daysIn ? 's' : ''} into this training week. Advance anyway?`)) return;
     const res = advanceGlobalWaveWeek(state);
-    saveState(state);
+    persist();
     notifyAchievements(res.newAchs);
     if (res.newCycle) {
       showModal(
         `Cycle ${res.cycle} Begins (+2 Weekly Raid Keys!)`,
-        `<p class="text-sm">Progressive overload rolled forward for every trained Wave lift (${res.hadWeek4 ? '4-Week Cycle' : '3-Week Foundation Cycle <Lv.25'}):</p>
-         <ul class="text-sm mt-1" style="padding-left:18px">
-           <li>New <strong>10-rep target</strong> = Prior cycle's 5-rep weight</li>
-           <li>New <strong>5-rep target</strong> = Prior cycle's 3-rep weight</li>
-           <li>New <strong>3-rep target</strong> = ${res.hadWeek4 ? 'Prior cycle\'s 1RM weight' : 'Prior 3-rep weight + 5–10 lbs'}</li>
-         </ul>`
+        `<p class="text-sm">Training Max results for every Wave lift you trained this cycle:</p>
+         ${res.outcomes.length === 0 ? '<p class="text-sm text-dim">No wave lifts were logged this cycle, so nothing changed.</p>' : `
+         <div class="stack-sm mt-1">
+           ${res.outcomes.map((o) => `
+             <div class="subcard row-between" style="padding:8px 10px">
+               <span class="text-sm fw-700">${o.name}</span>
+               <span class="text-xs ${o.outcome === 'progress' ? 'text-emerald' : o.outcome === 'deload' ? 'text-crimson' : 'text-gold'}">
+                 ${o.outcome === 'progress' ? `▲ TM ${o.fromTM} → ${o.toTM} lbs` : o.outcome === 'deload' ? `▼ Deload ${o.fromTM} → ${o.toTM} lbs (2 missed cycles)` : `● Hold ${o.fromTM} lbs (${o.reason})`}
+               </span>
+             </div>`).join('')}
+         </div>`}
+         <p class="text-xs text-muted mt-2">Hit your targets → +5 lb (upper) / +10 lb (lower). Missed → repeat. Missed twice → −10% and rebuild.</p>`
       );
     } else {
       showToast(`📈 Advanced to <strong>Cycle ${res.cycle} · ${res.phase.label}</strong> (+2 Raid Keys)!`, res.week === 4 ? 'epic' : 'gold');
@@ -821,46 +862,44 @@ appEl.addEventListener('click', (e) => {
   }
   if (target.dataset.adjLift) {
     const exId = target.dataset.adjLift;
-    const w = Math.min(state.wave.week, getMaxWaveWeekForLevel(state.character.level));
-    const cur = state.wave.lifts[exId]?.targets[w] || 45;
-    adjustLiftTarget(state, exId, w, cur + (Number(target.dataset.delta) || 5));
-    saveState(state); render(); return;
+    adjustLiftTM(state, exId, Number(target.dataset.delta) || 5);
+    persist(); render(); return;
   }
   if (target.dataset.adjCal) {
     const lid = target.dataset.adjCal;
     state.calisthenics[lid].targetReps = Math.max(1, (state.calisthenics[lid].targetReps || 8) + (Number(target.dataset.delta) || 1));
-    saveState(state); render(); return;
+    persist(); render(); return;
   }
   if (target.dataset.ascendLadder) {
     const res = ascendCalisthenicsLadder(state, target.dataset.ascendLadder);
-    saveState(state); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
   }
   if (target.dataset.adjCardio) {
     const cid = target.dataset.adjCardio;
     state.cardioTargets[cid] = Math.max(5, (state.cardioTargets[cid] || 15) + (Number(target.dataset.delta) || 5));
-    saveState(state); render(); return;
+    persist(); render(); return;
   }
 
   // --- DUNGEONS & SoD/CLASSIC RAIDS ---
   if (target.dataset.raidsTab) { uiState.raidsTab = target.dataset.raidsTab; render(); return; }
-  if (target.dataset.combatMode) { state.combat.targetMode = target.dataset.combatMode; saveState(state); render(); return; }
+  if (target.dataset.combatMode) { state.combat.targetMode = target.dataset.combatMode; persist(); render(); return; }
   if (target.dataset.selectDungeon) {
-    selectDungeon(state, target.dataset.selectDungeon); saveState(state); showToast('Entered Classic Dungeon!', 'emerald'); render(); return;
+    selectDungeon(state, target.dataset.selectDungeon); persist(); showToast('Entered Classic Dungeon!', 'emerald'); render(); return;
   }
   if (target.dataset.selectRaid) {
     const idx = target.dataset.raidBossIdx !== undefined ? Number(target.dataset.raidBossIdx) : null;
     const res = selectRaid(state, target.dataset.selectRaid, idx);
-    saveState(state); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
   }
 
   // --- TALENTS ---
   if (target.dataset.spendTalent) {
     const res = spendTalentPoint(state, target.dataset.spendTalent);
-    saveState(state); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
   }
   if (target.id === 'btn-respec-talents') {
     const res = respecTalents(state);
-    saveState(state); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
   }
 
   // --- COLLECTIONS (PETS & ACHIEVEMENT TITLES) ---
@@ -868,11 +907,11 @@ appEl.addEventListener('click', (e) => {
   if (target.dataset.equipPet) {
     const petId = target.dataset.equipPet === 'none' ? null : target.dataset.equipPet;
     const res = equipPet(state, petId);
-    saveState(state); showToast(res.msg, 'epic'); render(); return;
+    persist(); showToast(res.msg, 'epic'); render(); return;
   }
   if (target.dataset.equipTitle !== undefined) {
     const res = equipTitle(state, target.dataset.equipTitle);
-    saveState(state); showToast(res.msg, 'gold'); render(); return;
+    persist(); showToast(res.msg, 'gold'); render(); return;
   }
 
   // --- CHARACTER, 16-SLOT GEAR & VISUAL ICON BANK ---
@@ -881,42 +920,42 @@ appEl.addEventListener('click', (e) => {
   if (target.dataset.selectBankItem) { uiState.selectedBankItemId = target.dataset.selectBankItem; render(); return; }
   if (target.dataset.bankSort) {
     const msg = autoSortBank(state, target.dataset.bankSort);
-    saveState(state); showToast(msg, 'gold'); render(); return;
+    persist(); showToast(msg, 'gold'); render(); return;
   }
   if (target.dataset.renameTab !== undefined) {
     const tabIdx = Number(target.dataset.renameTab);
     const nextName = prompt('Rename this Bank Tab:', state.bank.tabs[tabIdx]);
-    if (nextName && nextName.trim()) { renameBankTab(state, tabIdx, nextName); saveState(state); render(); }
+    if (nextName && nextName.trim()) { renameBankTab(state, tabIdx, nextName); persist(); render(); }
     return;
   }
   if (target.dataset.equipItem) {
     const res = equipItem(state, target.dataset.equipItem);
-    saveState(state); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'emerald' : 'gold'); render(); return;
   }
   if (target.dataset.unequipSlot) {
     const res = unequipSlot(state, target.dataset.unequipSlot);
-    saveState(state); showToast(res.msg, res.ok ? 'gold' : 'crimson'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'gold' : 'crimson'); render(); return;
   }
   if (target.dataset.useItem) {
     const res = useConsumable(state, target.dataset.useItem);
-    saveState(state); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
   }
   if (target.dataset.enchantItem) {
     const res = applyEnchant(state, target.dataset.enchantItem);
-    saveState(state); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
+    persist(); showToast(res.msg, res.ok ? 'epic' : 'gold'); render(); return;
   }
   if (target.dataset.disenchantItem) {
     const res = disenchantGear(state, target.dataset.disenchantItem);
-    saveState(state); showToast(res.msg, 'epic'); notifyAchievements(res.newAchs); render(); return;
+    persist(); showToast(res.msg, 'epic'); notifyAchievements(res.newAchs); render(); return;
   }
   if (target.dataset.sellItem) {
     const res = sellItem(state, target.dataset.sellItem, 1);
-    saveState(state); showToast(res.msg, 'gold'); render(); return;
+    persist(); showToast(res.msg, 'gold'); render(); return;
   }
   if (target.dataset.sellAllItem) {
     const qty = state.inventory[target.dataset.sellAllItem] || 0;
     const res = sellItem(state, target.dataset.sellAllItem, qty);
-    saveState(state); showToast(res.msg, 'gold'); render(); return;
+    persist(); showToast(res.msg, 'gold'); render(); return;
   }
 
   // --- PREFERENCES & SAVE ---
@@ -942,7 +981,7 @@ appEl.addEventListener('click', (e) => {
     }
     if (state.preferences.exerciseGroups.length === 0) state.preferences.exerciseGroups = ['weighted_compound', 'calisthenics_upper'];
     state.quests.daily = generateDailyQuests(state, Date.now() % 1000);
-    saveState(state); showToast('Hero preferences saved & Daily Quests refreshed!', 'emerald'); render(); return;
+    persist(); showToast('Hero preferences saved & Daily Quests refreshed!', 'emerald'); render(); return;
   }
   if (target.id === 'btn-export-save') {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -952,7 +991,10 @@ appEl.addEventListener('click', (e) => {
     a.download = `world-of-workout-classic-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+    state.preferences.lastExportAt = Date.now();
+    persist();
     showToast('Classic save backup downloaded!', 'emerald');
+    render();
     return;
   }
   if (target.id === 'btn-reset-save') {
@@ -976,18 +1018,20 @@ appEl.addEventListener('change', (e) => {
     return;
   }
   if (t.id === 'dash-ex-select') { uiState.loggerExerciseId = t.value; uiState.loggerLastExId = null; render(); return; }
-  if (t.id === 'dash-empower-prof') { state.preferences.selectedEmpowerProf = t.value; saveState(state); return; }
-  if (t.id === 'chk-rest-autostart') { state.preferences.restAutoStart = Boolean(t.checked); saveState(state); return; }
+  if (t.id === 'dash-empower-prof') { state.preferences.selectedEmpowerProf = t.value; persist(); return; }
+  if (t.id === 'chk-smart-rest') { state.preferences.smartRest = Boolean(t.checked); persist(); render(); return; }
+  if (t.id === 'progress-ex-select') { uiState.progressExId = t.value; render(); return; }
+  if (t.id === 'chk-rest-autostart') { state.preferences.restAutoStart = Boolean(t.checked); persist(); return; }
   if (t.id === 'input-custom-rest') {
     const sec = Math.max(10, Math.min(600, Number(t.value) || 90));
     state.preferences.restTimerSec = sec;
     uiState.restTimer.remainingSec = sec;
     uiState.restTimer.running = false;
-    saveState(state); render(); return;
+    persist(); render(); return;
   }
   if (t.dataset.moveBankItem) {
     moveItemToBankTab(state, t.dataset.moveBankItem, Number(t.value));
-    saveState(state); showToast(`Moved item to <strong>${state.bank.tabs[Number(t.value)]}</strong>!`, 'gold'); render(); return;
+    persist(); showToast(`Moved item to <strong>${state.bank.tabs[Number(t.value)]}</strong>!`, 'gold'); render(); return;
   }
   if (t.id === 'input-import-save' && t.files?.[0]) {
     const reader = new FileReader();
@@ -1016,6 +1060,20 @@ appEl.addEventListener('input', (e) => {
   if (t.id === 'dash-reps') uiState.loggerReps = Number(t.value) || 0;
   if (t.id === 'dash-mins') uiState.loggerMinutes = Number(t.value) || 0;
 });
+
+// Save immediately when the phone backgrounds/locks the app (mobile browsers may kill it without warning)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    if (state.onboarded) persist();
+  } else if (state.onboarded) {
+    processOfflineCatchup();
+    render();
+  }
+});
+window.addEventListener('pagehide', () => { if (state.onboarded) persist(); });
+
+// Ask the browser not to evict our save under storage pressure (granted for installed PWAs)
+try { navigator.storage?.persist?.(); } catch { /* ignore */ }
 
 // Boot!
 processOfflineCatchup();

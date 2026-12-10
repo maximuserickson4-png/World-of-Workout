@@ -4,7 +4,8 @@
 // - Custom Exercise Builder & Personal Roster!
 
 import { getAvailableExercises, CALISTHENICS_LADDERS, EQUIPMENT_OPTIONS } from '../data/exercises.js';
-import { WAVE_PHASES, getMaxWaveWeekForLevel, buildInitialLiftWave, roundTo5 } from '../engine/wave.js';
+import { WAVE_PHASES, getMaxWaveWeekForLevel, buildInitialLiftWave, rollLiftToNextCycle } from '../engine/wave.js';
+import { renderProgressTab } from './progressView.js';
 import { getScienceOverloadPlan, isDoubleProgressionExercise } from '../engine/progression.js';
 import { icon } from './icons.js';
 
@@ -38,6 +39,7 @@ export function renderWaveView(state, uiState) {
       <div class="row-wrap">
         <div class="tabs" style="margin:0">
           <button class="tab-btn ${subTab === 'wave' ? 'active' : ''}" data-wave-tab="wave">Wave & Science Overload</button>
+          <button class="tab-btn ${subTab === 'progress' ? 'active' : ''}" data-wave-tab="progress">📈 Progress</button>
           <button class="tab-btn ${subTab === 'builder' ? 'active' : ''}" data-wave-tab="builder">Custom Exercises & Roster (${activeRoster.length})</button>
         </div>
         <button class="btn btn-sm ${curWeek === 4 ? 'btn-violet' : 'btn-primary'}" id="btn-advance-wave">
@@ -49,7 +51,7 @@ export function renderWaveView(state, uiState) {
       </div>
     </div>
 
-    ${subTab === 'builder' ? `
+    ${subTab === 'progress' ? renderProgressTab(state, uiState) : subTab === 'builder' ? `
       <div class="grid-main-side">
         <div class="panel gold-frame stack">
           <div class="panel-title">${icon('dumbbell', 18)} Create Custom Exercise</div>
@@ -181,7 +183,7 @@ export function renderWaveView(state, uiState) {
       <div class="panel mt-2">
         <div class="panel-header">
           <div class="panel-title">${icon('dumbbell', 18)} Wave Weighted Lifts — Cycle ${state.wave.cycle} (lbs)</div>
-          <span class="text-xs text-muted">${maxWeek === 3 ? '3-Week Roll (<Lv.25): 10RM = Prior 5RM · 5RM = Prior 3RM · 3RM = Prior 3RM + 5–10 lb' : '4-Week Roll: 10RM = Prior 5RM · 5RM = Prior 3RM · 3RM = Prior 1RM'}</span>
+          <span class="text-xs text-muted">Targets = % of Training Max (TM ≈ 90% of e1RM). Hit your sets → +5 lb upper / +10 lb lower next cycle · Miss → repeat · Miss twice → −10%. ± adjusts the TM.</span>
         </div>
 
         ${waveWeighted.length === 0
@@ -195,19 +197,23 @@ export function renderWaveView(state, uiState) {
                     <th class="${curWeek === 2 ? 'wave-col-active' : ''}">W2 (5 Reps)</th>
                     <th class="${curWeek === 3 ? 'wave-col-active' : ''}">W3 (3 Reps)</th>
                     ${maxWeek === 4 ? `<th class="${curWeek === 4 ? 'wave-col-active' : ''}">W4 (1RM)</th>` : ''}
-                    <th>Next Cycle 10RM</th>
+                    <th>Next Cycle</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${waveWeighted.map((ex) => {
                     const lift = state.wave.lifts[ex.id] || buildInitialLiftWave(ex.default10RM || 95);
-                    const next10Preview = roundTo5(lift.logged[2]?.weight || lift.targets[2]);
+                    const preview = rollLiftToNextCycle(lift, state.wave.cycle, maxWeek === 4, ex);
+                    const previewLabel = preview.outcome === 'progress' ? `▲ TM ${preview.toTM}`
+                      : preview.outcome === 'deload' ? `▼ TM ${preview.toTM}`
+                      : preview.outcome === 'untrained' ? `TM ${preview.toTM} (not trained)`
+                      : `● Hold TM ${preview.toTM}`;
                     return `
                       <tr>
                         <td>
                           <div class="fw-700">${ex.isCustom ? '★ ' : ''}${ex.name}</div>
-                          <div class="text-xs text-dim">Best 1RM: ${lift.best1RM} lbs</div>
+                          <div class="text-xs text-dim">TM ${lift.tm} · e1RM ${lift.bestE1RM || '—'}${lift.best1RM ? ` · 1RM ${lift.best1RM}` : ''} lbs</div>
                         </td>
                         ${(maxWeek === 4 ? [1, 2, 3, 4] : [1, 2, 3]).map((w) => {
                           const logged = lift.logged[w];
@@ -219,7 +225,7 @@ export function renderWaveView(state, uiState) {
                             </td>
                           `;
                         }).join('')}
-                        <td><span class="badge badge-arcane">${next10Preview} lbs × 10</span></td>
+                        <td><span class="badge badge-arcane" title="If you advanced the cycle right now">${previewLabel}</span></td>
                         <td>
                           <div class="row">
                             <button class="btn btn-xs" data-adj-lift="${ex.id}" data-delta="-5">-5</button>

@@ -1,7 +1,7 @@
 // World of Workout — Offline-First PWA Service Worker
-// Precaches all core app assets + runtime-caches Classic WoW icons for offline gym use!
+// Network-first for app code (fresh updates), cache fallback for offline gym use; runtime-caches icons & fonts.
 
-const CACHE_NAME = 'world-of-workout-v4';
+const CACHE_NAME = 'world-of-workout-v5';
 
 const CORE_ASSETS = [
   './',
@@ -31,6 +31,7 @@ const CORE_ASSETS = [
   './js/ui/characterView.js',
   './js/ui/talentsView.js',
   './js/ui/collectionsView.js',
+  './js/ui/progressView.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -55,21 +56,18 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Cache-first for app files; network-first fallback to cache for external icons/fonts
+  // Network-first for app files so updates land on the next launch; cache is the offline fallback
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        const networkFetch = fetch(req)
-          .then((res) => {
-            if (res && res.status === 200) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((c) => c.put(req, copy));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
-      })
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
     );
     return;
   }

@@ -34,6 +34,41 @@ function pickDeterministic(arr, seed, count) {
   return out;
 }
 
+// Muscle groups hit hard in the last ~44h still need recovery (48h is the classic guideline for
+// a trained muscle; 44h keeps a same-time-every-other-day schedule eligible).
+function getRecoveringGroups(state, hours = 44) {
+  const cutoff = Date.now() - hours * 3600000;
+  const groups = new Set();
+  for (const h of state.workoutHistory || []) {
+    if ((h.date || 0) < cutoff) break;
+    const ex = getExerciseById(state, h.exerciseId);
+    if (ex && ex.category !== 'cardio' && ex.muscleGroup && ex.muscleGroup !== 'custom') groups.add(ex.muscleGroup);
+  }
+  return groups;
+}
+
+// Pick `count` exercises: fresh muscle groups first, no duplicate groups, then relax if needed.
+function pickBalanced(pool, seed, count, recovering) {
+  const shuffled = pickDeterministic(pool, seed, pool.length);
+  const groupOf = (ex) => (ex.category === 'cardio' ? 'conditioning' : ex.muscleGroup === 'custom' ? `custom_${ex.id}` : ex.muscleGroup);
+  const out = [];
+  const usedGroups = new Set();
+  const passes = [
+    (ex) => !recovering.has(ex.muscleGroup) && !usedGroups.has(groupOf(ex)),
+    (ex) => !usedGroups.has(groupOf(ex)),
+    () => true,
+  ];
+  for (const ok of passes) {
+    for (const ex of shuffled) {
+      if (out.length >= count) break;
+      if (out.includes(ex) || !ok(ex)) continue;
+      out.push(ex);
+      usedGroups.add(groupOf(ex));
+    }
+  }
+  return out;
+}
+
 function buildQuestForExercise(ex, state, isComfortZoneBonus = false) {
   const lvl = state.character.level;
   // Daily Quests award strong Hero XP (much higher than idle outdoor mobs!)
@@ -55,7 +90,7 @@ function buildQuestForExercise(ex, state, isComfortZoneBonus = false) {
         : `${WAVE_PHASES[wave.week].shortLabel} — ${ex.name}`,
       desc: wave.week === 4
         ? `Attempt your 1RM test on ${ex.name} (Target: ${wave.targetWeight} lbs × 1 rep) to shatter the Raid Boss!`
-        : `Complete ${setsNeeded} working sets of ${ex.name} (${wave.targetReps} reps around ${wave.targetWeight} lbs).`,
+        : `Complete ${setsNeeded} working sets of ${ex.name}: ${wave.targetReps} reps @ ${wave.targetWeight} lbs. Last set AMRAP (stop 1–2 reps shy of failure).`,
       targetCount: setsNeeded,
       progress: 0,
       unitLabel: setsNeeded === 1 ? '1RM attempt' : 'working sets',
@@ -125,12 +160,16 @@ export function generateDailyQuests(state, forceSeedOffset = 0) {
   const pool = preferred.length >= 3 ? preferred : activeRoster.length > 0 ? activeRoster : allEquipAvail;
   const seed = hashSeed(`${dateKey}-${state.character.name}-${state.wave.cycle}-${state.wave.week}-${forceSeedOffset}`);
 
-  const chosenCore = pickDeterministic(pool, seed, 3);
+  const recovering = getRecoveringGroups(state);
+  const chosenCore = pickBalanced(pool, seed, 3, recovering);
   const quests = chosenCore.map((ex) => buildQuestForExercise(ex, { ...state, quests: { ...state.quests, dateKey } }, false));
 
-  const bonusPool = outsideComfort.length > 0
-    ? outsideComfort
-    : allEquipAvail.filter((ex) => !chosenCore.some((c) => c.id === ex.id));
+  const notChosen = (ex) => !chosenCore.some((c) => c.id === ex.id);
+  const freshFirst = (list) => {
+    const fresh = list.filter((ex) => notChosen(ex) && (ex.category === 'cardio' || !recovering.has(ex.muscleGroup)));
+    return fresh.length ? fresh : list.filter(notChosen);
+  };
+  const bonusPool = outsideComfort.length > 0 ? freshFirst(outsideComfort) : freshFirst(allEquipAvail);
 
   if (bonusPool.length > 0) {
     const [bonusEx] = pickDeterministic(bonusPool, seed + 77, 1);

@@ -3,6 +3,7 @@
 import { CLASS_LIST, CLASSES } from '../data/classes.js';
 import { EQUIPMENT_OPTIONS, EXERCISE_PREFERENCE_GROUPS, getAvailableExercises } from '../data/exercises.js';
 import { buildInitialLiftWave } from '../engine/wave.js';
+import { sanitizeText } from '../engine/gameState.js';
 import { generateDailyQuests } from '../engine/quests.js';
 import { icon } from './icons.js';
 
@@ -14,11 +15,11 @@ export function createOnboardingDraft(state) {
     equipment: [...(state.preferences.equipment || ['bodyweight', 'barbell', 'dumbbells', 'pullup_bar', 'cardio_gear'])],
     exerciseGroups: [...(state.preferences.exerciseGroups || ['weighted_compound', 'calisthenics_upper', 'cardio_endurance'])],
     baselines: {
-      bench_press: state.wave.lifts.bench_press?.targets[1] || 135,
-      back_squat: state.wave.lifts.back_squat?.targets[1] || 165,
-      deadlift: state.wave.lifts.deadlift?.targets[1] || 185,
-      overhead_press: state.wave.lifts.overhead_press?.targets[1] || 85,
-      db_bench: state.wave.lifts.db_bench?.targets[1] || 90,
+      bench_press: 135, // your ~10-rep max (10RM)
+      back_squat: 165, // your ~10-rep max (10RM)
+      deadlift: 185, // your ~10-rep max (10RM)
+      overhead_press: 85, // your ~10-rep max (10RM)
+      db_bench: 90, // your ~10-rep max (10RM)
       pushups: state.calisthenics.pushup_ladder?.targetReps || 10,
       pullups: state.calisthenics.pullup_ladder?.targetReps || 8,
       cardioMin: state.cardioTargets.running || 20,
@@ -27,7 +28,7 @@ export function createOnboardingDraft(state) {
 }
 
 export function applyOnboardingDraft(state, draft) {
-  state.character.name = (draft.name || '').trim() || 'Hero of Azeroth';
+  state.character.name = sanitizeText(draft.name, 28) || 'Hero of Azeroth';
   state.character.classId = draft.classId;
   state.preferences.equipment = Array.from(new Set(['bodyweight', ...draft.equipment]));
   state.preferences.exerciseGroups = draft.exerciseGroups.length ? [...draft.exerciseGroups] : ['weighted_compound', 'calisthenics_upper'];
@@ -137,7 +138,7 @@ export function renderOnboarding(draft) {
 
     bodyHtml = `
       <div class="stack">
-        <p class="text-sm text-muted">Set your rough starting numbers in <strong>lbs</strong>. All weighted lifts share the global <strong>10 → 5 → 3 → 1RM</strong> wave.</p>
+        <p class="text-sm text-muted">Enter a weight you can lift for about <strong>10 hard reps</strong> (lbs). The app sets a Training Max at ~90% of your estimated 1RM, so Week 1 starts slightly lighter and you build up with reps in reserve. Progress is earned: +5 lb (upper) / +10 lb (lower) per cycle when you hit your sets.</p>
         <div class="grid-2">
           ${hasBarbell ? `
             <div class="subcard stack-sm">

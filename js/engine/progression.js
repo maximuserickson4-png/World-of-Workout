@@ -4,7 +4,7 @@
 
 import { getTodayKey } from './quests.js';
 import { CALISTHENICS_LADDERS } from '../data/exercises.js';
-import { roundTo5 } from './wave.js';
+import { roundTo5, estimate1RM, getProgressionIncrement } from './wave.js';
 
 export function isDoubleProgressionExercise(state, ex) {
   if (!ex) return false;
@@ -43,7 +43,7 @@ export function recordExerciseSessionSet(state, ex, { weight = 0, reps = 0, minu
     session.totalMinutes += minutes;
   }
 
-  state.exerciseSessions[ex.id] = list.slice(0, 20);
+  state.exerciseSessions[ex.id] = list.slice(0, 250);
   return session;
 }
 
@@ -131,7 +131,8 @@ export function getScienceOverloadPlan(state, ex) {
     const avgReps = Math.round(prevSession.totalReps / Math.max(1, prevSets));
 
     if (prevSets >= 3 && minRepsAtTop >= 12) {
-      const nextWeight = roundTo5(topWeight + 5);
+      const inc = getProgressionIncrement(ex);
+      const nextWeight = roundTo5(topWeight + inc);
       return {
         mode: 'Double Progression — LEVEL UP!',
         lastSummary: `Last session: ${prevSets} sets @ ${topWeight} lbs (${prevSession.totalVolumeLbs.toLocaleString()} lbs vol)`,
@@ -140,7 +141,7 @@ export function getScienceOverloadPlan(state, ex) {
         recommendedWeight: nextWeight,
         recommendedReps: 8,
         headline: `Weight Progression Unlocked! Move up to ${nextWeight} lbs × 3×8`,
-        scienceTip: 'You conquered 3×12 at your previous weight! Add +5 lbs and build back up across the 8–12 rep hypertrophy window.',
+        scienceTip: `You conquered 3×12 at your previous weight! Add +${inc} lbs and build back up across the 8–12 rep hypertrophy window (stop each set 1–2 reps shy of failure).`,
       };
     }
 
@@ -157,25 +158,84 @@ export function getScienceOverloadPlan(state, ex) {
     };
   }
 
-  // === CARDIO (10% Endurance Rule) ===
+  // === CARDIO (10% Rule, applied per WEEK as intended) ===
   const baseMin = state.cardioTargets[ex.id] || ex.defaultTarget || 15;
-  if (!prevSession) {
-    return {
-      mode: '10% Endurance Rule',
-      lastSummary: 'No previous session logged yet',
-      todaySummary: todaySession ? `Today so far: ${todaySession.totalMinutes} min` : null,
-      recommendedMinutes: baseMin,
-      headline: `Baseline Target: ${baseMin} minutes`,
-      scienceTip: 'Build aerobic capacity sustainably by increasing duration ~10% per week.',
-    };
-  }
-  const nextMin = Math.min(120, Math.max(prevSession.totalMinutes + 2, Math.round(prevSession.totalMinutes * 1.1)));
+  const now = Date.now();
+  const DAY = 86400000;
+  const thisWeek = sessions.filter((se) => now - (se.date || 0) < 7 * DAY).reduce((a, se) => a + (se.totalMinutes || 0), 0);
+  const lastWeek = sessions.filter((se) => now - (se.date || 0) >= 7 * DAY && now - (se.date || 0) < 14 * DAY).reduce((a, se) => a + (se.totalMinutes || 0), 0);
+  const weeklyTarget = lastWeek > 0 ? Math.min(600, Math.max(baseMin, Math.round(lastWeek * 1.1))) : baseMin * 2;
+  const remaining = Math.max(0, weeklyTarget - thisWeek);
+  const sessionMin = prevSession ? Math.max(baseMin, prevSession.totalMinutes || 0) : baseMin;
+  const recommendedMinutes = remaining > 0 ? Math.min(sessionMin, Math.max(5, remaining)) : sessionMin;
   return {
-    mode: '10% Endurance Rule',
-    lastSummary: `Last session (${prevSession.dateKey}): ${prevSession.totalMinutes} min`,
+    mode: '10% Weekly Rule',
+    lastSummary: prevSession
+      ? `Last session (${prevSession.dateKey}): ${prevSession.totalMinutes} min · Last 7 days: ${thisWeek} min · Prior 7 days: ${lastWeek} min`
+      : 'No previous session logged yet',
     todaySummary: todaySession ? `Today so far: ${todaySession.totalMinutes} min` : null,
-    recommendedMinutes: nextMin,
-    headline: `Next Target: ${nextMin} minutes (+${nextMin - prevSession.totalMinutes} min)`,
-    scienceTip: 'The classic 10% aerobic progression rule builds VO2 max while avoiding overuse injury.',
+    recommendedMinutes,
+    weeklyTarget,
+    weeklyDone: thisWeek,
+    headline: remaining > 0
+      ? `Weekly goal: ${thisWeek} / ${weeklyTarget} min — ${remaining} min to go`
+      : `Weekly goal hit (${thisWeek} / ${weeklyTarget} min)! Extra sessions are a bonus.`,
+    scienceTip: lastWeek > 0
+      ? 'Grow total weekly minutes by no more than ~10% over the prior week — fitness gains without overuse injury.'
+      : 'Building your baseline week. Next week\'s goal will be this week\'s total +10%.',
   };
+}
+
+// === SMART REST (Schoenfeld 2016; de Salles 2009) ===
+// Heavy low-rep compound work recovers best with 3+ min; moderate/hypertrophy work with ~90–120s.
+export function getRecommendedRestSec(ex, reps = 8) {
+  if (!ex) return 90;
+  if (ex.category === 'cardio') return 0;
+  if (ex.category === 'calisthenics') return 90;
+  if (reps <= 5) return 180;
+  if (ex.prefGroup === 'weighted_compound') return 150;
+  return 90;
+}
+
+// === WEEKLY HARD SETS PER MUSCLE GROUP (last 7 days) ===
+// Evidence: ~10–20 hard sets per muscle group per week maximizes hypertrophy for most lifters
+// (Schoenfeld, Ogborn & Krieger 2017 meta-analysis).
+export const MUSCLE_GROUP_LABELS = {
+  push: 'Push (Chest / Shoulders / Triceps)',
+  pull: 'Pull (Back / Biceps)',
+  legs: 'Legs (Quads / Glutes)',
+  hinge: 'Hinge (Hamstrings / Glutes / Low Back)',
+  core: 'Core',
+};
+
+export function getWeeklySetsByMuscle(state, getExerciseById, now = Date.now()) {
+  const out = { push: 0, pull: 0, legs: 0, hinge: 0, core: 0 };
+  const cutoff = now - 7 * 86400000;
+  for (const [exId, list] of Object.entries(state.exerciseSessions || {})) {
+    const ex = getExerciseById(state, exId);
+    if (!ex || ex.category === 'cardio') continue;
+    const group = ex.muscleGroup === 'custom' ? null : ex.muscleGroup;
+    if (!group || out[group] === undefined) continue;
+    for (const se of list) {
+      if ((se.date || 0) < cutoff) break;
+      out[group] += (se.sets || []).length;
+    }
+  }
+  return out;
+}
+
+// Best estimated 1RM per session (oldest → newest) for the progress chart.
+export function getE1RMSeries(state, exId) {
+  const list = state.exerciseSessions?.[exId] || [];
+  const pts = [];
+  for (const se of list) {
+    let best = 0;
+    let bestSet = null;
+    for (const set of se.sets || []) {
+      const e = estimate1RM(set.weight, set.reps);
+      if (e > best) { best = e; bestSet = set; }
+    }
+    if (best > 0) pts.push({ dateKey: se.dateKey, date: se.date, e1rm: Math.round(best), set: bestSet });
+  }
+  return pts.reverse();
 }
