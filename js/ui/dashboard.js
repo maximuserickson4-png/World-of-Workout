@@ -246,9 +246,9 @@ export function renderDashboard(state, uiState) {
             </optgroup>
             <optgroup label="Calisthenics Ladders (Science Volume Overload)">
               ${avail.filter((e) => !e.isCustom && e.category === 'calisthenics').map((e) => {
-                const l = CALISTHENICS_LADDERS[e.ladderId];
-                const step = l.steps[state.calisthenics[e.ladderId]?.stepIndex || 0];
-                return `<option value="${e.id}" ${e.id === ex.id ? 'selected' : ''}>${l.name}: ${step.name}</option>`;
+                const l = e.ladderId ? CALISTHENICS_LADDERS[e.ladderId] : null;
+                const step = l ? l.steps[state.calisthenics[e.ladderId]?.stepIndex || 0] : null;
+                return `<option value="${e.id}" ${e.id === ex.id ? 'selected' : ''}>${l ? `${l.name}: ${step.name}` : e.name}</option>`;
               }).join('')}
             </optgroup>
             <optgroup label="Cardio & Conditioning (10% Rule)">

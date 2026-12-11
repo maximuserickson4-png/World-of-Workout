@@ -1301,3 +1301,34 @@ button {
 /* Progress chart: selected point */
 .chart-pt.selected .chart-dot { stroke: rgba(244, 211, 108, 0.45); stroke-width: 8; }
 .chart-pt:hover .chart-dot { stroke: rgba(244, 211, 108, 0.3); stroke-width: 6; }
+
+/* === Workout sessions, streak strip, chips, photos === */
+.chip {
+  background: var(--bg-card); color: var(--text-muted); border: 1px solid var(--border-subtle);
+  border-radius: 999px; padding: 7px 12px; font-size: 13px; font-family: inherit; cursor: pointer;
+}
+.chip-on { background: rgba(212, 175, 55, 0.16); color: var(--gold-bright); border-color: var(--border-gold); }
+.streak-strip { display: grid; grid-template-columns: repeat(14, 1fr); gap: 3px; }
+.streak-day {
+  display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 4px 0; border-radius: 6px;
+  background: var(--bg-card); color: var(--text-dim); font-size: 11px; line-height: 1.1;
+}
+.streak-day span { font-size: 9px; }
+.streak-day.done { background: rgba(52, 211, 153, 0.18); color: var(--emerald); font-weight: 700; }
+.streak-day.today { outline: 1px solid var(--border-bright); }
+.session-header { position: sticky; top: 0; z-index: 5; }
+.session-ex-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.session-ex {
+  flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 170px;
+  background: var(--bg-panel); color: var(--text-muted); border: 1px solid var(--border-subtle);
+  border-radius: 10px; padding: 8px 11px; font-family: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.session-ex span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 148px; }
+.session-ex.active { border-color: var(--gold-bright); color: var(--text-main); background: rgba(212, 175, 55, 0.12); }
+.session-ex.done { color: var(--emerald); border-color: rgba(52, 211, 153, 0.4); }
+.input-big { font-size: 20px; font-weight: 700; text-align: center; padding: 10px 6px; }
+.set-feedback { background: rgba(212, 175, 55, 0.08); border-radius: 8px; padding: 6px 8px; color: var(--text-main); }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.photo-tile { margin: 0; background: var(--bg-card); border-radius: 10px; overflow: hidden; }
+.photo-tile img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; cursor: zoom-in; }
+.photo-tile figcaption { display: flex; justify-content: space-between; align-items: center; padding: 4px 6px; font-size: 11px; color: var(--text-muted); }

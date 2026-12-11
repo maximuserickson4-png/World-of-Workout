@@ -7,7 +7,7 @@
 // - 3-Week Cycle (<Lv.25) -> 4-Week Cycle w/ 1RM World Buffs (Lv.25+) + Science-Based Progressive Overload!
 
 import { CLASSES } from '../data/classes.js';
-import { EXERCISES, CALISTHENICS_LADDERS, EQUIPMENT_OPTIONS, getExerciseById } from '../data/exercises.js';
+import { EXERCISES, CALISTHENICS_LADDERS, EQUIPMENT_OPTIONS, getExerciseById, DEFAULT_DOUBLE_PROG_IDS } from '../data/exercises.js';
 import { ITEMS, GEAR_SLOTS } from '../data/items.js';
 import { PROFESSIONS, skillLevelFromXp, getNextTier, xpForSkillLevel, getSkillDifficulty } from '../data/professions.js';
 import { DUNGEONS, CLASSIC_RAIDS, QUESTING_ZONES, getDungeon, getRaid, getActiveRaidBoss, isRaidUnlocked, getQuestingZone } from '../data/dungeons.js';
@@ -15,7 +15,7 @@ import { TALENT_TREES, getTotalTalentPointsForLevel, getSpentTalentPoints, getPo
 import { PETS, PET_LIST, PROFESSION_PET_MAP, evaluateAchievements } from '../data/petsAndAchievements.js';
 import { WAVE_PHASES, getMaxWaveWeekForLevel, buildInitialLiftWave, rollLiftToNextCycle, roundTo5, migrateLiftState, recordWaveSet, setLiftTM, estimate1RM } from './wave.js';
 import { getTodayKey, getDailyQuestXpCap, generateDailyQuests } from './quests.js';
-import { recordExerciseSessionSet, isDoubleProgressionExercise } from './progression.js';
+import { recordExerciseSessionSet, isDoubleProgressionExercise, getBaseline } from './progression.js';
 
 export const SAVE_KEY = 'world_of_workout_save_v1';
 export const BACKUP_KEY = 'world_of_workout_backup_v1';
@@ -133,7 +133,7 @@ export function createDefaultState() {
   const firstRaid = CLASSIC_RAIDS[0]; // BFD Lv.25 Raid!
 
   return {
-    version: 4,
+    version: 5,
     onboarded: false,
     lastTickAt: Date.now(),
     character: {
@@ -150,6 +150,7 @@ export function createDefaultState() {
       dungeonsCleared: 0,
       raidsCleared: 0,
       streakDays: 0,
+      bestStreak: 0,
       lastWorkoutAt: 0,
       lastWorkoutDateKey: null,
     },
@@ -157,7 +158,9 @@ export function createDefaultState() {
       equipment: EQUIPMENT_OPTIONS.filter((e) => e.defaultOn).map((e) => e.id),
       exerciseGroups: ['weighted_compound', 'calisthenics_upper', 'cardio_endurance'],
       hiddenExercises: [],
-      doubleProgExercises: ['barbell_curl', 'hammer_curl', 'lat_pulldown', 'cable_row'],
+      doubleProgExercises: [...DEFAULT_DOUBLE_PROG_IDS],
+      weeklyGoal: 4,
+      notifyIdle: true,
       selectedEmpowerProf: 'mining',
       restTimerSec: 90,
       restAutoStart: true,
@@ -167,6 +170,11 @@ export function createDefaultState() {
     },
     customExercises: [],
     exerciseSessions: {},
+    baselines: {},
+    templates: [{ id: 't_my_routine', name: 'My Dumbbell Routine', exIds: ['db_ohp_standing', 'db_tricep_ext', 'db_curl', 'pushup_ladder', 'db_row_2arm', 'db_rdl', 'goblet_squat', 'dead_bug', 'plank_hold'] }],
+    session: null,
+    sessionHistory: [],
+    body: { weights: [] },
     wave: {
       cycle: 1,
       week: 1,
@@ -264,6 +272,14 @@ function migrateSave(parsed, def) {
     // Training-Max wave model: lifts are migrated in loadState (needs exercise metadata)
     m.version = 4;
   }
+  if ((m.version || 1) < 5) {
+    // Workout sessions: dumbbell/accessory lifts default to rep-range progression; seed the routine template
+    m.preferences = { ...(m.preferences || {}) };
+    m.preferences.doubleProgExercises = Array.from(new Set([...(m.preferences.doubleProgExercises || []), ...DEFAULT_DOUBLE_PROG_IDS]));
+    if (!Array.isArray(m.templates) || !m.templates.length) m.templates = def.templates;
+    if (m.character) m.character.bestStreak = Math.max(m.character.bestStreak || 0, m.character.streakDays || 0);
+    m.version = 5;
+  }
   return m;
 }
 
@@ -325,6 +341,11 @@ export function loadState() {
       achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
       pets: Array.isArray(parsed.pets) ? parsed.pets : [],
       workoutHistory: Array.isArray(parsed.workoutHistory) ? parsed.workoutHistory : [],
+      baselines: { ...(parsed.baselines || {}) },
+      templates: Array.isArray(parsed.templates) ? parsed.templates : def.templates,
+      session: parsed.session && Array.isArray(parsed.session.items) ? parsed.session : null,
+      sessionHistory: Array.isArray(parsed.sessionHistory) ? parsed.sessionHistory : [],
+      body: { weights: Array.isArray(parsed.body?.weights) ? parsed.body.weights : [] },
     };
 
     // Clean any invalid item IDs from older saves
@@ -1115,11 +1136,14 @@ export function logWorkoutEntry(state, payload) {
 
   const hero = getHeroStats(state, now);
   const cls = hero.cls;
+  // Very first set of an exercise with no baseline entered: that set calibrates the exercise
+  const firstEver = !(state.exerciseSessions?.[ex.id]?.length) && !getBaseline(state, ex.id);
 
   if (state.character.lastWorkoutDateKey !== today) {
     const graceHours = 72 + (cls.modifiers.extraRestHours || 0) + (hero.talents.extraRestHours || 0);
     const withinGrace = state.character.lastWorkoutAt && (now - state.character.lastWorkoutAt) <= graceHours * HOUR_MS;
     state.character.streakDays = withinGrace ? (state.character.streakDays || 0) + 1 : 1;
+    state.character.bestStreak = Math.max(state.character.bestStreak || 0, state.character.streakDays);
     state.character.totalWorkouts += 1;
     state.character.lastWorkoutDateKey = today;
   }
@@ -1160,19 +1184,25 @@ export function logWorkoutEntry(state, payload) {
     const targetReps = WAVE_PHASES[week].reps;
 
     if (!state.wave.lifts[ex.id]) state.wave.lifts[ex.id] = buildInitialLiftWave(ex.default10RM || 95);
-    const lift = state.wave.lifts[ex.id];
+    let lift = state.wave.lifts[ex.id];
     const setE1RM = Math.round(estimate1RM(weight, reps));
+    if (firstEver) {
+      // Calibrate from what they actually did instead of a generic default
+      lift = buildInitialLiftWave(estimate1RM(weight, reps) / (1 + 10 / 30));
+      lift.bestE1RM = setE1RM;
+      state.wave.lifts[ex.id] = lift;
+    }
 
     if (!isDoubleProgressionExercise(state, ex)) {
       hitWaveTarget = recordWaveSet(lift, week, weight, reps, targetReps, now).hit;
     }
 
-    // PRs: a tested single heavier than ever (any week), or a new best estimated 1RM (≤12 reps)
+    // PRs: a tested single heavier than ever (any week), or a new best estimated 1RM (≤20 reps)
     const prevBestE1 = lift.bestE1RM || 0;
     const tested1RMPR = reps === 1 && weight > (lift.best1RM || 0) && lift.best1RM > 0;
-    const e1rmPR = reps <= 12 && setE1RM > prevBestE1;
+    const e1rmPR = !firstEver && reps <= 20 && setE1RM > prevBestE1;
     if (reps === 1) lift.best1RM = Math.max(lift.best1RM || 0, weight);
-    if (reps <= 12) lift.bestE1RM = Math.max(prevBestE1, setE1RM);
+    if (reps <= 20) lift.bestE1RM = Math.max(prevBestE1, setE1RM);
 
     if (tested1RMPR || e1rmPR) {
       isPR = true;
@@ -1655,24 +1685,48 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
   const action = prof?.actions.find((a) => a.id === actionId);
   if (!prof || !action || action.isDirectEnchant) return summary;
 
-  summary.professionName = prof.name;
-  summary.actionName = action.name;
-
   const mods = getProfessionModifiers(state, profId, now);
-  if (mods.level < action.level) {
-    state.idle.activeActionId = null;
-    state.idle.mode = 'none';
-    summary.stoppedReason = 'Skill level too low';
-    return summary;
-  }
-
   const effectiveTimeMs = Math.max(800, action.timeMs / mods.speedMult);
   const totalProgress = (state.idle.actionProgressMs || 0) + cappedDelta;
-
   const maxCompletions = Math.floor(totalProgress / effectiveTimeMs);
   if (maxCompletions <= 0) {
     state.idle.actionProgressMs = totalProgress;
     return summary;
+  }
+
+  const res = runProfessionActions(state, profId, actionId, maxCompletions, now);
+  Object.assign(summary, res);
+
+  if (res.completed > 0) {
+    const lootTags = Object.entries(res.itemsGained).slice(0, 3).map(([id, q]) => `+${q}× ${ITEMS[id]?.name || id}`);
+    pushRecentIdleLoot(state, `${lootTags.join(', ')}${res.xpGained > 0 ? ` (+${res.xpGained} ${prof.name} XP)` : ' (Grey — 0 XP)'}`);
+  }
+
+  if (res.stoppedReason) {
+    // Stop cleanly (once) so the player gets ONE alert instead of a toast every few seconds
+    state.idle.lastStop = { reason: res.stoppedReason, profId, actionId, actionName: action.name, profName: prof.name, at: now };
+    state.idle.mode = 'none';
+    state.idle.activeActionId = null;
+    state.idle.actionProgressMs = 0;
+  } else {
+    state.idle.actionProgressMs = totalProgress - res.completed * effectiveTimeMs;
+  }
+  return summary;
+}
+
+// Runs `count` completions of a profession action. Shared by the idle loop and per-set workout hauls.
+export function runProfessionActions(state, profId, actionId, count, now = Date.now()) {
+  const out = { actionsCompleted: 0, completed: 0, xpGained: 0, itemsGained: {}, petDropped: null, stoppedReason: null, professionName: null, actionName: null };
+  const prof = PROFESSIONS[profId];
+  const action = prof?.actions.find((a) => a.id === actionId);
+  if (!prof || !action || action.isDirectEnchant || count <= 0) return out;
+  out.professionName = prof.name;
+  out.actionName = action.name;
+
+  const mods = getProfessionModifiers(state, profId, now);
+  if (mods.level < action.level) {
+    out.stoppedReason = 'Skill level too low';
+    return out;
   }
 
   const pState = state.professions[profId];
@@ -1680,25 +1734,19 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
   const maxXpForCap = xpForSkillLevel(cap);
 
   let completed = 0;
-  for (let i = 0; i < maxCompletions; i++) {
+  for (let i = 0; i < count; i++) {
     if (action.inputs && !hasIngredients(state, action.inputs)) {
-      summary.stoppedReason = 'Out of materials';
-      state.idle.actionProgressMs = 0;
+      const missing = Object.keys(action.inputs).find((id) => (state.inventory[id] || 0) < action.inputs[id]);
+      out.stoppedReason = `Out of ${ITEMS[missing]?.name || 'materials'}`;
       break;
     }
 
-    let bankBlocked = false;
+    let blocked = null;
     for (const outId of Object.keys(action.output || {})) {
-      if ((state.inventory[outId] || 0) === 0 && getBankSlotCount(state) >= BANK_MAX_SLOTS) {
-        bankBlocked = true;
-        break;
-      }
+      if ((state.inventory[outId] || 0) >= BANK_MAX_STACK) { blocked = `${ITEMS[outId]?.name || outId} is capped at 9,999`; break; }
+      if ((state.inventory[outId] || 0) === 0 && getBankSlotCount(state) >= BANK_MAX_SLOTS) { blocked = 'Bank full (100/100 slots)'; break; }
     }
-    if (bankBlocked) {
-      summary.stoppedReason = 'Bank full (100/100 slots)';
-      state.idle.actionProgressMs = 0;
-      break;
-    }
+    if (blocked) { out.stoppedReason = blocked; break; }
 
     if (action.inputs) {
       const preserved = Math.random() < mods.resourceSaveChance;
@@ -1709,18 +1757,19 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
 
     const doubleProc = Math.random() < mods.doubleLootChance ? 2 : 1;
     for (const [outId, qty] of Object.entries(action.output || {})) {
-      const amt = qty * doubleProc;
-      addItem(state, outId, amt);
-      summary.itemsGained[outId] = (summary.itemsGained[outId] || 0) + amt;
+      const before = state.inventory[outId] || 0;
+      addItem(state, outId, qty * doubleProc);
+      const gained = (state.inventory[outId] || 0) - before;
+      if (gained > 0) out.itemsGained[outId] = (out.itemsGained[outId] || 0) + gained;
     }
 
     if (action.bonusDrop && Math.random() <= action.bonusDrop.chance) {
       const res = addItem(state, action.bonusDrop.itemId, 1);
-      if (res.ok) summary.itemsGained[action.bonusDrop.itemId] = (summary.itemsGained[action.bonusDrop.itemId] || 0) + 1;
+      if (res.ok) out.itemsGained[action.bonusDrop.itemId] = (out.itemsGained[action.bonusDrop.itemId] || 0) + 1;
     }
     if (action.stoneDrop && Math.random() <= action.stoneDrop.chance) {
       const res = addItem(state, action.stoneDrop.itemId, 1);
-      if (res.ok) summary.itemsGained[action.stoneDrop.itemId] = (summary.itemsGained[action.stoneDrop.itemId] || 0) + 1;
+      if (res.ok) out.itemsGained[action.stoneDrop.itemId] = (out.itemsGained[action.stoneDrop.itemId] || 0) + 1;
     }
 
     // Authentic Classic WoW Orange/Yellow/Green/Grey XP Taper!
@@ -1729,28 +1778,49 @@ export function stepIdleProgress(state, deltaMs, now = Date.now()) {
     if (pState.xp < maxXpForCap && diff.mult > 0) {
       const xpAdd = Math.max(1, Math.round(action.xp * diff.mult * mods.xpMult));
       const newXp = Math.min(maxXpForCap, pState.xp + xpAdd);
-      summary.xpGained += newXp - pState.xp;
+      out.xpGained += newXp - pState.xp;
       pState.xp = newXp;
     }
-
     completed++;
   }
 
-  // Dedicated 1/5,000 Skilling Pet Drop for EVERY Profession!
   if (completed > 0) {
     const pet = rollProfessionSkillingPet(state, profId, completed);
-    if (pet) summary.petDropped = pet;
-    const lootTags = Object.entries(summary.itemsGained).slice(0, 3).map(([id, q]) => `+${q}× ${ITEMS[id]?.name || id}`);
-    pushRecentIdleLoot(state, `${lootTags.join(', ')}${summary.xpGained > 0 ? ` (+${summary.xpGained} ${prof.name} XP)` : ' (Grey — 0 XP)'}`);
+    if (pet) out.petDropped = pet;
     evaluateAchievements(state);
   }
+  out.completed = completed;
+  out.actionsCompleted = completed;
+  return out;
+}
 
-  summary.actionsCompleted = completed;
-  if (!summary.stoppedReason) {
-    state.idle.actionProgressMs = totalProgress - completed * effectiveTimeMs;
+// Best action the player can run right now for a profession (highest level they qualify for that has mats)
+export function pickBestProfessionAction(state, profId) {
+  const prof = PROFESSIONS[profId];
+  if (!prof) return null;
+  const mods = getProfessionModifiers(state, profId);
+  const usable = prof.actions
+    .filter((a) => !a.isDirectEnchant && a.level <= mods.level && (!a.inputs || hasIngredients(state, a.inputs)))
+    .sort((a, b) => b.level - a.level);
+  return usable[0] || null;
+}
+
+// === EVERY LOGGED SET = INSTANT PROFESSION HAUL ===
+// The active idle profession (or your empowered pick) instantly performs a few actions per set.
+export function grantSetHaul(state, { hitTarget = false, isPR = false } = {}) {
+  let profId = null;
+  let actionId = null;
+  if (state.idle.mode === 'profession' && state.idle.activeProfession && state.idle.activeActionId) {
+    profId = state.idle.activeProfession;
+    actionId = state.idle.activeActionId;
+  } else {
+    profId = state.preferences.selectedEmpowerProf || 'mining';
+    actionId = pickBestProfessionAction(state, profId)?.id || null;
   }
-
-  return summary;
+  if (!profId || !actionId) return null;
+  const count = 3 + (hitTarget ? 1 : 0) + (isPR ? 2 : 0);
+  const res = runProfessionActions(state, profId, actionId, count);
+  return { ...res, profId, actionId, count };
 }
 
 export function selectDungeon(state, dungeonId) {

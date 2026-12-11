@@ -70,10 +70,11 @@ export function roundTo5(lbs) {
   return Math.round(n / 5) * 5;
 }
 
-// Epley estimated 1RM. Accuracy falls off past ~12 reps, so higher-rep sets are clamped.
+// Epley estimated 1RM. Absolute accuracy falls off at high reps, but it stays a consistent trend
+// measure, which matters for dumbbell/isolation work done at 10–20 reps. Clamped at 20.
 export function estimate1RM(weight, reps) {
   const w = Number(weight) || 0;
-  const r = Math.max(1, Math.min(12, Number(reps) || 1));
+  const r = Math.max(1, Math.min(20, Number(reps) || 1));
   if (w <= 0) return 0;
   return r === 1 ? w : w * (1 + r / 30);
 }

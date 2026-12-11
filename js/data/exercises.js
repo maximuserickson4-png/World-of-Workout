@@ -102,18 +102,26 @@ export const EXERCISES = [
   { id: 'weighted_dip', name: 'Weighted Dips (Added lbs)', category: 'weighted', prefGroup: 'weighted_compound', equipment: 'dip_station', muscleGroup: 'push', default10RM: 20 },
 
   // === WEIGHTED ACCESSORY ===
-  { id: 'db_bench', name: 'Dumbbell Bench Press (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 90 },
-  { id: 'incline_db', name: 'Incline Dumbbell Press (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 80 },
-  { id: 'db_row', name: 'Dumbbell Row (Per Arm)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'pull', default10RM: 50 },
-  { id: 'db_shoulder', name: 'Dumbbell Shoulder Press (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 60 },
-  { id: 'goblet_squat', name: 'Goblet Squat', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'legs', default10RM: 50 },
+  { id: 'db_bench', name: 'Dumbbell Bench Press (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 90 , repRange: [8, 12] },
+  { id: 'incline_db', name: 'Incline Dumbbell Press (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 80 , repRange: [8, 12] },
+  { id: 'db_row', name: 'Dumbbell Row (Per Arm)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'pull', default10RM: 50 , repRange: [8, 12] },
+  { id: 'db_shoulder', name: 'Dumbbell Shoulder Press (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 60 , repRange: [8, 12] },
+  { id: 'goblet_squat', name: 'Goblet Squat', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'legs', default10RM: 50 , repRange: [8, 15] },
   { id: 'romanian_dl', name: 'Romanian Deadlift (RDL)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'barbell', muscleGroup: 'hinge', default10RM: 135, usesBarbell: true },
-  { id: 'barbell_curl', name: 'Barbell / EZ-Bar Curl', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'barbell', muscleGroup: 'pull', default10RM: 65, usesBarbell: true },
-  { id: 'hammer_curl', name: 'Dumbbell Hammer Curls (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'pull', default10RM: 50 },
-  { id: 'lat_pulldown', name: 'Lat Pulldown', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'cables_machines', muscleGroup: 'pull', default10RM: 110 },
-  { id: 'cable_row', name: 'Seated Cable Row', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'cables_machines', muscleGroup: 'pull', default10RM: 110 },
-  { id: 'leg_press', name: 'Leg Press', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'cables_machines', muscleGroup: 'legs', default10RM: 225 },
-  { id: 'kb_swing', name: 'Kettlebell Swings', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'kettlebells', muscleGroup: 'hinge', default10RM: 35 },
+  { id: 'barbell_curl', name: 'Barbell / EZ-Bar Curl', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'barbell', muscleGroup: 'pull', default10RM: 65, usesBarbell: true , repRange: [10, 15] },
+  { id: 'hammer_curl', name: 'Dumbbell Hammer Curls (Total lbs)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'pull', default10RM: 50 , repRange: [10, 15] },
+  { id: 'lat_pulldown', name: 'Lat Pulldown', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'cables_machines', muscleGroup: 'pull', default10RM: 110 , repRange: [8, 12] },
+  { id: 'cable_row', name: 'Seated Cable Row', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'cables_machines', muscleGroup: 'pull', default10RM: 110 , repRange: [8, 12] },
+  { id: 'leg_press', name: 'Leg Press', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'cables_machines', muscleGroup: 'legs', default10RM: 225 , repRange: [10, 15] },
+  // Dumbbell staples (weights are PER DUMBBELL; volume counts both hands)
+  { id: 'db_ohp_standing', name: 'Standing DB Overhead Press (per DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 30, perHand: true, repRange: [8, 12] },
+  { id: 'db_tricep_ext', name: 'DB Overhead Triceps Extension (1 DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 30, repRange: [10, 15], isolation: true },
+  { id: 'db_curl', name: 'Dumbbell Curl (per DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'pull', default10RM: 25, perHand: true, repRange: [10, 15], isolation: true },
+  { id: 'db_row_2arm', name: 'Bent-Over DB Row (per DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'pull', default10RM: 40, perHand: true, repRange: [8, 12] },
+  { id: 'db_rdl', name: 'Dumbbell Romanian Deadlift (per DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'hinge', default10RM: 45, perHand: true, repRange: [8, 12] },
+  { id: 'db_lateral_raise', name: 'DB Lateral Raise (per DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'push', default10RM: 15, perHand: true, repRange: [12, 20], isolation: true },
+  { id: 'db_split_squat', name: 'DB Bulgarian Split Squat (per DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'legs', default10RM: 25, perHand: true, repRange: [8, 12] },
+  { id: 'kb_swing', name: 'Kettlebell Swings', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'kettlebells', muscleGroup: 'hinge', default10RM: 35 , repRange: [12, 20] },
 
   // === CALISTHENICS ===
   { id: 'pushup_ladder', name: 'Pushups (Ladder)', category: 'calisthenics', prefGroup: 'calisthenics_upper', equipment: 'bodyweight', muscleGroup: 'push', ladderId: 'pushup_ladder' },
@@ -121,6 +129,13 @@ export const EXERCISES = [
   { id: 'dip_ladder', name: 'Dips (Ladder)', category: 'calisthenics', prefGroup: 'calisthenics_upper', equipment: 'dip_station', muscleGroup: 'push', ladderId: 'dip_ladder' },
   { id: 'squat_ladder', name: 'Bodyweight Legs (Ladder)', category: 'calisthenics', prefGroup: 'calisthenics_lower_core', equipment: 'bodyweight', muscleGroup: 'legs', ladderId: 'squat_ladder' },
   { id: 'core_ladder', name: 'Core of Iron (Ladder)', category: 'calisthenics', prefGroup: 'calisthenics_lower_core', equipment: 'bodyweight', muscleGroup: 'core', ladderId: 'core_ladder' },
+
+  // === CORE (simple, effective ab work) ===
+  { id: 'dead_bug', name: 'Dead Bugs (each side = 1)', category: 'calisthenics', prefGroup: 'calisthenics_lower_core', equipment: 'bodyweight', muscleGroup: 'core', defaultReps: 10 },
+  { id: 'plank_hold', name: 'Plank Hold', category: 'calisthenics', prefGroup: 'calisthenics_lower_core', equipment: 'bodyweight', muscleGroup: 'core', defaultReps: 30, repsLabel: 'seconds' },
+  { id: 'side_plank', name: 'Side Plank (per side)', category: 'calisthenics', prefGroup: 'calisthenics_lower_core', equipment: 'bodyweight', muscleGroup: 'core', defaultReps: 20, repsLabel: 'seconds' },
+  { id: 'db_weighted_crunch', name: 'DB Weighted Crunch (1 DB)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'core', default10RM: 20, repRange: [10, 15], isolation: true },
+  { id: 'db_russian_twist', name: 'DB Russian Twist (1 DB, total reps)', category: 'weighted', prefGroup: 'weighted_accessory', equipment: 'dumbbells', muscleGroup: 'core', default10RM: 15, repRange: [16, 30], isolation: true },
 
   // === CARDIO ===
   { id: 'running', name: 'Run / Jog', category: 'cardio', prefGroup: 'cardio_endurance', equipment: 'cardio_gear', muscleGroup: 'conditioning', unit: 'min', defaultTarget: 20 },
@@ -171,4 +186,24 @@ export function calculateBarbellPlates(totalLbs, barWeight = 45) {
     remainder: Math.round((target - achieved) * 10) / 10,
     barWeight: bar,
   };
+}
+
+// Every weighted exercise defaults to rep-range (double) progression except barbell compounds,
+// which use the Training-Max wave. Exercises can still be switched in the roster.
+export const DEFAULT_DOUBLE_PROG_IDS = EXERCISES
+  .filter((e) => e.category === 'weighted' && !(e.prefGroup === 'weighted_compound' && e.usesBarbell))
+  .map((e) => e.id);
+
+export function getRepRange(ex) {
+  if (ex?.repRange) return ex.repRange;
+  return ex?.isolation ? [10, 15] : [8, 12];
+}
+
+// Volume multiplier: per-dumbbell exercises move twice the listed weight
+export function volumeMult(ex) {
+  return ex?.perHand ? 2 : 1;
+}
+
+export function repsLabel(ex) {
+  return ex?.repsLabel || 'reps';
 }

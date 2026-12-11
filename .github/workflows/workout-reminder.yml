@@ -1,0 +1,30 @@
+name: Workout Reminder
+
+# Sends one Web Push a day to your phone. The app's service worker turns it into a
+# personal message (streak, weekly goal, idle status).
+# GitHub cron is in UTC and can run a few minutes late. 23:00 UTC = 6 PM Eastern (Standard Time).
+on:
+  schedule:
+    - cron: '0 23 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install web-push
+        run: npm install --no-save --no-package-lock web-push@3
+      - name: Send reminder
+        env:
+          VAPID_PUBLIC_KEY: BJ5xSHcLSM90VoVn1W7ehj_ZnzmHqCsak7v5vI4iWDaiW9wF1QSiLTuT5LwPXDv92NmebmdVQo3rxsMMXHo1Rw8
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          PUSH_SUBSCRIPTION: ${{ secrets.PUSH_SUBSCRIPTION }}
+        run: node .github/scripts/send-reminder.mjs

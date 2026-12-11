@@ -3,7 +3,7 @@
 // AND any weighted exercise the user prefers to progress via Double Progression instead of 10-5-3-1RM!
 
 import { getTodayKey } from './quests.js';
-import { CALISTHENICS_LADDERS } from '../data/exercises.js';
+import { CALISTHENICS_LADDERS, getRepRange, volumeMult, repsLabel } from '../data/exercises.js';
 import { roundTo5, estimate1RM, getProgressionIncrement } from './wave.js';
 
 export function isDoubleProgressionExercise(state, ex) {
@@ -34,7 +34,7 @@ export function recordExerciseSessionSet(state, ex, { weight = 0, reps = 0, minu
   if (ex.category === 'weighted') {
     session.sets.push({ weight, reps });
     session.totalReps += reps;
-    session.totalVolumeLbs += weight * reps;
+    session.totalVolumeLbs += weight * reps * volumeMult(ex);
   } else if (ex.category === 'calisthenics') {
     session.sets.push({ reps });
     session.totalReps += reps;
@@ -47,13 +47,31 @@ export function recordExerciseSessionSet(state, ex, { weight = 0, reps = 0, minu
   return session;
 }
 
+// First-time baseline the user entered ("I can do 25 lbs × 10"). Acts as a virtual previous session.
+export function getBaseline(state, exId) {
+  const b = state.baselines?.[exId];
+  return b && !b.skipped ? b : null;
+}
+
+export function needsBaselinePrompt(state, ex) {
+  if (!ex || ex.category === 'cardio') return false;
+  const hasSessions = (state.exerciseSessions?.[ex.id] || []).length > 0;
+  return !hasSessions && !state.baselines?.[ex.id];
+}
+
+function baselineAsSession(ex, b) {
+  const sets = [0, 1, 2].map(() => (ex.category === 'weighted' ? { weight: b.weight, reps: b.reps } : { reps: b.reps }));
+  return { dateKey: 'baseline', date: b.date || 0, sets, totalReps: b.reps * 3, totalVolumeLbs: (b.weight || 0) * b.reps * 3 * volumeMult(ex), totalMinutes: 0, isBaseline: true };
+}
+
 // Compute evidence-based sports-science progressive overload target for an exercise!
 export function getScienceOverloadPlan(state, ex) {
   if (!ex) return null;
   const sessions = state.exerciseSessions?.[ex.id] || [];
   const today = getTodayKey();
   const todaySession = sessions[0]?.dateKey === today ? sessions[0] : null;
-  const prevSession = todaySession ? sessions[1] : sessions[0];
+  const baseline = getBaseline(state, ex.id);
+  const prevSession = (todaySession ? sessions[1] : sessions[0]) || (baseline ? baselineAsSession(ex, baseline) : null);
 
   // === CALISTHENICS / BODYWEIGHT (Rep + Set Volume Overload) ===
   if (ex.category === 'calisthenics') {
@@ -61,6 +79,7 @@ export function getScienceOverloadPlan(state, ex) {
     const lState = ex.ladderId ? state.calisthenics[ex.ladderId] : null;
     const step = ladder ? ladder.steps[lState?.stepIndex || 0] : null;
     const baseReps = lState?.targetReps || ex.defaultReps || 10;
+    const unit = repsLabel(ex);
 
     if (!prevSession || !prevSession.sets.length) {
       return {
@@ -70,7 +89,7 @@ export function getScienceOverloadPlan(state, ex) {
         recommendedSets: 3,
         recommendedReps: baseReps,
         recommendedTotal: baseReps * 3,
-        headline: `Starter Target: 3 sets × ${baseReps} reps (${baseReps * 3} total)`,
+        headline: `Starter Target: 3 sets × ${baseReps} ${unit} (${baseReps * 3} total)`,
         scienceTip: 'Log 3 working sets today to establish your baseline. Next workout we will apply a sustainable +5–10% volume overload!',
       };
     }
@@ -87,9 +106,10 @@ export function getScienceOverloadPlan(state, ex) {
     let scienceTip = 'Micro-Rep Progression (+8–10% total volume): adding 1–2 reps per set drives steady hypertrophy without form breakdown.';
 
     if (prevAvgReps >= mastery && ladder && (lState?.stepIndex || 0) < ladder.steps.length - 1) {
+      // Keep the current variation's target until the player actually ascends (Wave & Exercises tab)
       recSets = 3;
-      recReps = Math.max(5, Math.round(mastery * 0.45));
-      scienceTip = `You hit ${prevAvgReps} avg reps (Mastery: ${mastery})! Science recommends mechanical overload: Ascend to the next harder variation in your ladder.`;
+      recReps = prevAvgReps;
+      scienceTip = `You're at mastery (${mastery}+ reps)! More reps add little — ascend to ${ladder.steps[(lState?.stepIndex || 0) + 1].name} in Wave & Exercises for real overload.`;
     } else if (prevSets < 4 && prevAvgReps >= 18) {
       // Offer adding a 4th set or pushing +2 reps
       recSets = prevSets;
@@ -104,57 +124,66 @@ export function getScienceOverloadPlan(state, ex) {
       recommendedSets: recSets,
       recommendedReps: recReps,
       recommendedTotal: recSets * recReps,
-      headline: `Next Overload Target: ${recSets} sets × ${recReps} reps (${recSets * recReps} total reps)`,
+      headline: `Next Overload Target: ${recSets} sets × ${recReps} ${unit} (${recSets * recReps} total)`,
       scienceTip,
     };
   }
 
-  // === WEIGHTED DOUBLE PROGRESSION (8–12 Rep Hypertrophy Model) ===
+  // === WEIGHTED DOUBLE PROGRESSION (rep-range model, e.g. 8–12 compounds / 10–15 isolation) ===
+  // Keep the load, add reps each session until EVERY working set reaches the top of the range,
+  // then add the smallest jump and restart at the bottom (Helms et al.; Schoenfeld "Science and
+  // Development of Muscle Hypertrophy"). Sets should end 1–3 reps shy of failure.
   if (ex.category === 'weighted') {
-    const startW = state.wave.lifts[ex.id]?.targets[1] || ex.default10RM || 95;
+    const [lo, hi] = getRepRange(ex);
+    const inc = getProgressionIncrement(ex);
+    const unitNote = ex.perHand ? ' per DB' : '';
+    const startW = ex.default10RM || 25;
     if (!prevSession || !prevSession.sets.length) {
       return {
-        mode: 'Double Progression (8–12)',
+        mode: `Double Progression (${lo}–${hi})`,
         lastSummary: 'No previous session logged yet',
         todaySummary: todaySession ? `Today so far: ${todaySession.sets.length} sets · ${todaySession.totalVolumeLbs.toLocaleString()} lbs vol` : null,
         recommendedSets: 3,
         recommendedWeight: startW,
-        recommendedReps: 8,
-        headline: `Target: 3 sets × 8–12 reps @ ${startW} lbs`,
-        scienceTip: 'Double Progression: keep weight steady while climbing from 3×8 to 3×12. Once you hit 12 reps on all 3 sets, add +5 lbs and restart at 3×8!',
+        recommendedReps: lo,
+        headline: `Find your weight: 3 sets of ${lo}–${hi} reps`,
+        scienceTip: `Pick a weight where ${lo} reps feels like you have 2–3 left in the tank. Log what you actually did — the app takes it from there.`,
       };
     }
 
     const prevSets = prevSession.sets.length;
-    const topWeight = Math.max(...prevSession.sets.map((s) => s.weight || startW));
-    const minRepsAtTop = Math.min(...prevSession.sets.map((s) => s.reps || 8));
-    const avgReps = Math.round(prevSession.totalReps / Math.max(1, prevSets));
+    const topWeight = Math.max(...prevSession.sets.map((st) => st.weight || startW));
+    const topSets = prevSession.sets.filter((st) => (st.weight || 0) >= topWeight);
+    const minRepsAtTop = Math.min(...topSets.map((st) => st.reps || lo));
+    const fromLabel = prevSession.isBaseline ? 'Your baseline' : `Last session (${prevSession.dateKey})`;
+    const volTxt = prevSession.totalVolumeLbs ? ` · ${prevSession.totalVolumeLbs.toLocaleString()} lbs vol` : '';
+    const todayTxt = todaySession ? `Today so far: ${todaySession.sets.length} sets · ${todaySession.totalVolumeLbs.toLocaleString()} lbs vol` : null;
 
-    if (prevSets >= 3 && minRepsAtTop >= 12) {
-      const inc = getProgressionIncrement(ex);
+    if (topSets.length >= Math.min(3, prevSets) && minRepsAtTop >= hi) {
       const nextWeight = roundTo5(topWeight + inc);
       return {
         mode: 'Double Progression — LEVEL UP!',
-        lastSummary: `Last session: ${prevSets} sets @ ${topWeight} lbs (${prevSession.totalVolumeLbs.toLocaleString()} lbs vol)`,
-        todaySummary: todaySession ? `Today so far: ${todaySession.sets.length} sets · ${todaySession.totalVolumeLbs.toLocaleString()} lbs vol` : null,
+        lastSummary: `${fromLabel}: ${prevSets} sets @ ${topWeight} lbs${unitNote}${volTxt}`,
+        todaySummary: todayTxt,
         recommendedSets: 3,
         recommendedWeight: nextWeight,
-        recommendedReps: 8,
-        headline: `Weight Progression Unlocked! Move up to ${nextWeight} lbs × 3×8`,
-        scienceTip: `You conquered 3×12 at your previous weight! Add +${inc} lbs and build back up across the 8–12 rep hypertrophy window (stop each set 1–2 reps shy of failure).`,
+        recommendedReps: lo,
+        headline: `Weight up! ${nextWeight} lbs${unitNote} × 3 sets of ${lo}+`,
+        scienceTip: `You hit ${hi} reps on every set. Add +${inc} lbs and build back up from ${lo} reps.`,
       };
     }
 
-    const nextReps = Math.min(12, avgReps + 1);
+    const avgReps = Math.round(topSets.reduce((a, st) => a + (st.reps || 0), 0) / Math.max(1, topSets.length));
+    const nextReps = Math.min(hi, Math.max(lo, avgReps + 1));
     return {
-      mode: 'Double Progression (8–12)',
-      lastSummary: `Last session: ${prevSets} sets @ ${topWeight} lbs (${prevSession.totalReps} reps · ${prevSession.totalVolumeLbs.toLocaleString()} lbs vol)`,
-      todaySummary: todaySession ? `Today so far: ${todaySession.sets.length} sets · ${todaySession.totalVolumeLbs.toLocaleString()} lbs vol` : null,
-      recommendedSets: Math.max(3, prevSets),
+      mode: `Double Progression (${lo}–${hi})`,
+      lastSummary: `${fromLabel}: ${prevSets} sets @ ${topWeight} lbs${unitNote} (${prevSession.totalReps} reps${volTxt})`,
+      todaySummary: todayTxt,
+      recommendedSets: Math.max(3, Math.min(prevSets, 4)),
       recommendedWeight: topWeight,
       recommendedReps: nextReps,
-      headline: `Target: 3 sets × ${nextReps} reps @ ${topWeight} lbs (beat ${prevSession.totalReps} total reps)`,
-      scienceTip: 'Add +1 rep per set at the same load until all 3 sets reach 12 clean reps, then increase load by +5 lbs.',
+      headline: `Target: 3 sets × ${nextReps} reps @ ${topWeight} lbs${unitNote} (beat ${prevSession.totalReps} total reps)`,
+      scienceTip: `Add a rep per set at the same weight. When every set reaches ${hi}, the weight goes up +${inc} lbs.`,
     };
   }
 

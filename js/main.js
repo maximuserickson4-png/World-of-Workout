@@ -59,6 +59,15 @@ import { renderProfessionView, formatItemStats } from './ui/professionsView.js';
 import { renderCharacterView } from './ui/characterView.js';
 import { renderTalentsView } from './ui/talentsView.js';
 import { renderCollectionsView } from './ui/collectionsView.js';
+import { renderWorkoutView, renderSessionSummaryHtml, formatElapsed } from './ui/workoutView.js';
+import { renderJournalView } from './ui/journalView.js';
+import {
+  suggestWorkout, startSession, addExerciseToSession, removeExerciseFromSession, setBaseline,
+  logSessionSet, undoLastSessionSet, finishSession, discardSession, saveTemplate, deleteTemplate, describeHaul,
+} from './engine/session.js';
+import { addBodyWeight } from './engine/stats.js';
+import { addPhoto, listPhotos, deletePhoto } from './engine/mediaStore.js';
+import { systemNotify, subscribeForReminders, currentSubscriptionJson, requestNotificationPermission, mirrorStatusForReminders } from './engine/notify.js';
 
 const appEl = document.getElementById('app');
 const toastRoot = document.getElementById('toast-container');
@@ -67,8 +76,10 @@ const tooltipEl = document.getElementById('wow-tooltip');
 
 let state = loadState();
 let saveFailWarned = false;
+let lastMirrorAt = 0;
 function persist() {
   const ok = saveState(state);
+  if (Date.now() - lastMirrorAt > 10000) { lastMirrorAt = Date.now(); mirrorStatusForReminders(state); }
   if (!ok && !saveFailWarned) {
     saveFailWarned = true;
     showToast('⚠ <strong>Could not save progress</strong> (device storage full or blocked). Export a backup from Hero, Gear & Bank!', 'gold');
@@ -78,9 +89,16 @@ function persist() {
 let onboardingDraft = createOnboardingDraft(state);
 
 const uiState = {
-  view: 'dashboard',
+  view: 'workout',
   sidebarOpen: false,
   progressExId: null,
+  builder: null, // { name, exIds, editingId }
+  builderAllEquip: false,
+  ss: {}, // active session input values
+  lastSetFeedback: '',
+  journalPeriod: 'week',
+  journalOffset: 0,
+  pushSubJson: null,
   charTab: 'gear',
   waveTab: 'wave',
   raidsTab: 'dungeons',
@@ -135,6 +153,8 @@ function showToast(message, variant = 'gold') {
   const el = document.createElement('div');
   el.className = `toast ${variant}`;
   el.innerHTML = message;
+  // Keep at most 2 toasts on screen so they never bury the logging controls
+  while (toastRoot.children.length >= 2) toastRoot.firstElementChild.remove();
   toastRoot.appendChild(el);
   setTimeout(() => {
     el.style.opacity = '0';
@@ -175,6 +195,53 @@ function showModal(title, bodyHtml) {
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') close();
   });
+}
+
+// === PROGRESS PHOTOS (IndexedDB, rendered after the main HTML) ===
+let photoUrls = [];
+async function hydratePhotos() {
+  const grid = document.getElementById('photo-grid');
+  if (!grid) return;
+  try {
+    const photos = await listPhotos();
+    photoUrls.forEach((u) => URL.revokeObjectURL(u));
+    photoUrls = [];
+    if (!document.getElementById('photo-grid')) return;
+    if (!photos.length) { grid.innerHTML = '<div class="text-xs text-dim">No photos yet. Add one to start your timeline.</div>'; return; }
+    grid.innerHTML = photos.map((p) => {
+      const url = URL.createObjectURL(p.blob);
+      photoUrls.push(url);
+      const d = new Date(p.date).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+      return `<figure class="photo-tile">
+        <img src="${url}" alt="Progress photo ${d}" data-photo-view="${url}" data-photo-date="${d}${p.weightLbs ? ` · ${p.weightLbs} lbs` : ''}" />
+        <figcaption><span>${d}${p.weightLbs ? ` · ${p.weightLbs} lbs` : ''}</span><button class="btn btn-xs" data-photo-delete="${p.id}" aria-label="Delete photo">🗑</button></figcaption>
+      </figure>`;
+    }).join('');
+  } catch {
+    grid.innerHTML = '<div class="text-xs text-crimson">Photos are unavailable in this browser mode.</div>';
+  }
+}
+
+// One alert (toast + system notification if backgrounded) when idle work stops
+function announceIdleStop(profName, reason) {
+  if (state.preferences.notifyIdle === false) return;
+  showToast(`<strong>${profName}</strong> stopped: ${reason}.`, 'gold');
+  systemNotify(`${profName} stopped`, `${reason}. Open World of Workout to pick a new task.`, 'idle-stop');
+}
+
+// Shared feedback after a logged set (level ups, kills, achievements)
+function announceSetResult(res) {
+  if (res.xpResult?.leveledUp) {
+    showToast(`🌟 <strong>DING! LEVEL ${res.xpResult.newLevel}!</strong>${res.xpResult.newLevel >= 10 ? ' +1 Talent Point earned!' : ''}`, 'legendary');
+  }
+  notifyAchievements(res.newAchs);
+  for (const ev of res.combatEvents || []) {
+    notifyAchievements(ev.newAchs);
+    if (ev.type === 'dungeon_clear') showToast(`🏆 <strong>CLEARED ${ev.dungeonName}!</strong> +${ev.gold}g · ${ev.lootSummary.join(', ')}`, 'epic');
+    else if (ev.type === 'encounter_clear' && !state.session) showToast(`⚔ Defeated <strong>${ev.clearedName}</strong>! Next: ${ev.nextName}`, 'gold');
+    else if (ev.type === 'raid_kill') showToast(`💀 <strong>RAID BOSS DOWN: ${ev.bossName}!</strong> +${ev.gold}g · ${ev.lootSummary.join(', ')}`, 'legendary');
+  }
+  if (res.ladderReadyToAscend) showToast('🔥 <strong>Mastery reached!</strong> Ascend to a harder variation in Wave & Exercises.', 'epic');
 }
 
 // === CLASSIC WOW HOVER TOOLTIP ENGINE ===
@@ -224,6 +291,7 @@ function processOfflineCatchup() {
   const summary = stepIdleProgress(state, elapsed, now);
   persist();
 
+  if (summary.stoppedReason && elapsed < 10 * 60000) announceIdleStop(summary.professionName, summary.stoppedReason);
   // Short absences (e.g. phone locked between sets) are processed silently
   if (summary.actionsCompleted > 0 && elapsed >= 10 * 60000) {
     const minsAway = Math.round(Math.min(elapsed, 24 * 3600000) / 60000);
@@ -274,7 +342,9 @@ function render({ resetMainScroll = false } = {}) {
   const unspentTalents = Math.max(0, getTotalTalentPointsForLevel(state.character.level) - getSpentTalentPoints(state));
 
   let mainHtml = '';
-  if (uiState.view === 'dashboard') mainHtml = renderDashboard(state, uiState);
+  if (uiState.view === 'workout') mainHtml = renderWorkoutView(state, uiState);
+  else if (uiState.view === 'journal') mainHtml = renderJournalView(state, uiState);
+  else if (uiState.view === 'dashboard') mainHtml = renderDashboard(state, uiState);
   else if (uiState.view === 'quests') mainHtml = renderQuestsView(state);
   else if (uiState.view === 'raids') mainHtml = renderRaidsView(state, uiState);
   else if (uiState.view === 'wave') mainHtml = renderWaveView(state, uiState);
@@ -340,8 +410,15 @@ function render({ resetMainScroll = false } = {}) {
 
         <div class="sidebar-section-label">Adventure & Training</div>
         <nav class="nav-list">
+          <button class="nav-item ${uiState.view === 'workout' ? 'active' : ''}" data-nav="workout">
+            <span class="nav-item-left">${icon('sword', 15)} <span>Workout</span></span>
+            ${state.session ? '<span class="badge badge-emerald">LIVE</span>' : ''}
+          </button>
+          <button class="nav-item ${uiState.view === 'journal' ? 'active' : ''}" data-nav="journal">
+            <span class="nav-item-left">${icon('scroll', 15)} <span>Journal & Progress</span></span>
+          </button>
           <button class="nav-item ${uiState.view === 'dashboard' ? 'active' : ''}" data-nav="dashboard">
-            <span class="nav-item-left">${icon('flame', 15)} <span>Tavern & Logger</span></span>
+            <span class="nav-item-left">${icon('flame', 15)} <span>Quick Log (single sets)</span></span>
           </button>
           <button class="nav-item ${uiState.view === 'quests' ? 'active' : ''}" data-nav="quests">
             <span class="nav-item-left">${icon('scroll', 15)} <span>Quests & Bounties</span></span>
@@ -406,7 +483,7 @@ function render({ resetMainScroll = false } = {}) {
         </header>
 
         <!-- ALWAYS-VISIBLE PERSISTENT SKILL / ZONE / DUNGEON PROGRESS & LOOT BAR -->
-        <div class="global-idle-bar" id="global-idle-bar-wrap">
+        <div class="global-idle-bar" id="global-idle-bar-wrap" ${state.session && uiState.view === 'workout' ? 'style="display:none"' : ''}>
           ${idleBar.active ? `
             <div class="global-idle-left">
               <span style="color:${idleBar.color}">${icon(idleBar.iconName, 16)}</span>
@@ -441,15 +518,17 @@ function render({ resetMainScroll = false } = {}) {
 
       <nav class="mobile-bottom-nav">
         <div class="mobile-bottom-nav-inner">
-          <button class="mobile-tab ${uiState.view === 'dashboard' ? 'active' : ''}" data-nav="dashboard">${icon('flame', 18)}<span>Log</span></button>
+          <button class="mobile-tab ${uiState.view === 'workout' ? 'active' : ''}" data-nav="workout">${icon('sword', 18)}<span>${state.session ? 'LIVE' : 'Workout'}</span></button>
+          <button class="mobile-tab ${uiState.view === 'journal' ? 'active' : ''}" data-nav="journal">${icon('wave', 18)}<span>Journal</span></button>
           <button class="mobile-tab ${uiState.view === 'quests' ? 'active' : ''}" data-nav="quests">${icon('scroll', 18)}<span>Quests</span></button>
-          <button class="mobile-tab ${uiState.view === 'wave' ? 'active' : ''}" data-nav="wave">${icon('wave', 18)}<span>Wave</span></button>
           <button class="mobile-tab ${uiState.view === 'raids' ? 'active' : ''}" data-nav="raids">${icon('skull', 18)}<span>Raids</span></button>
           <button class="mobile-tab ${uiState.view.startsWith('prof:') || uiState.view === 'character' || uiState.view === 'talents' || uiState.view === 'collections' ? 'active' : ''}" id="btn-mobile-prof">${icon('pickaxe', 18)}<span>Menu</span></button>
         </div>
       </nav>
     </div>
   `;
+
+  if (uiState.view === 'journal') hydratePhotos();
 
   // Restore scroll positions cleanly so mining/skills/clicks NEVER yank the user to the top!
   const nextSidebar = appEl.querySelector('.sidebar');
@@ -493,16 +572,23 @@ setInterval(() => {
       rt.finished = true;
       playRestDoneChime();
       try { navigator.vibrate?.([200, 100, 200]); } catch { /* ignore */ }
+      systemNotify('Rest done 🔔', 'Time for your next set!', 'rest-timer');
       showToast('🔔 <strong>Rest Timer Complete!</strong> Step up for your next set!', 'emerald');
       if (uiState.view === 'dashboard') render();
     }
+  }
+
+  // 1b. Live workout clock
+  if (state.session) {
+    const el = document.getElementById('session-elapsed');
+    if (el) el.textContent = formatElapsed(now - state.session.startedAt);
   }
 
   // 2. Melvor Idle tick (Professions + Outdoor Questing Zones + Idle Dungeons!)
   const delta = now - (state.lastTickAt || now);
   state.lastTickAt = now;
 
-  const isIdleRunning = state.idle.mode === 'zone' || state.idle.mode === 'dungeon' || (state.idle.activeProfession && state.idle.activeActionId);
+  const isIdleRunning = state.idle.mode === 'zone' || state.idle.mode === 'dungeon' || (state.idle.mode !== 'none' && state.idle.activeProfession && state.idle.activeActionId);
   if (isIdleRunning) {
     const summary = stepIdleProgress(state, delta, now);
 
@@ -522,7 +608,7 @@ setInterval(() => {
         showToast(`🐾 <strong>1/5,000 SKILLING PET FOUND!</strong> You discovered <strong>${summary.petDropped.name}</strong>!`, 'legendary');
       }
       if (summary.stoppedReason) {
-        showToast(`<strong>${summary.professionName}</strong> paused: ${summary.stoppedReason}.`, 'gold');
+        announceIdleStop(summary.professionName, summary.stoppedReason);
       }
       if (uiState.view.startsWith('prof:') || uiState.view === 'character' || (uiState.view === 'raids' && (state.idle.mode === 'zone' || state.idle.mode === 'dungeon'))) {
         render(); // Preserves exact window & sidebar scroll!
@@ -569,10 +655,16 @@ appEl.addEventListener('click', (e) => {
   // --- PROGRESS CHART: tap/click a point to read it ---
   const chartPt = e.target.closest('[data-chart-pt]');
   if (chartPt) {
-    const out = document.getElementById('chart-readout');
+    const out = document.getElementById(chartPt.dataset.readout || 'chart-readout');
     if (out) out.textContent = chartPt.dataset.chartPt;
     appEl.querySelectorAll('[data-chart-pt].selected').forEach((n) => n.classList.remove('selected'));
     chartPt.classList.add('selected');
+    return;
+  }
+
+  const photo = e.target.closest('[data-photo-view]');
+  if (photo) {
+    showModal(`Progress Photo — ${photo.dataset.photoDate}`, `<img src="${photo.dataset.photoView}" alt="" style="width:100%;border-radius:10px" />`);
     return;
   }
 
@@ -624,14 +716,172 @@ appEl.addEventListener('click', (e) => {
     return;
   }
 
+  // --- WORKOUT SESSIONS ---
+  if (target.dataset.startSuggested) {
+    const sug = suggestWorkout(state);
+    startSession(state, sug.exIds, sug.name);
+    uiState.lastSetFeedback = '';
+    persist(); render({ resetMainScroll: true }); return;
+  }
+  if (target.dataset.customizeSuggested) {
+    const sug = suggestWorkout(state);
+    uiState.builder = { name: 'My Custom Workout', exIds: [...sug.exIds], editingId: null };
+    render({ resetMainScroll: true }); return;
+  }
+  if (target.dataset.builderNew) { uiState.builder = { name: '', exIds: [], editingId: null }; render({ resetMainScroll: true }); return; }
+  if (target.dataset.builderClose) { uiState.builder = null; render(); return; }
+  if (target.dataset.builderToggle) {
+    const b = uiState.builder; if (!b) return;
+    const id = target.dataset.builderToggle;
+    b.exIds = b.exIds.includes(id) ? b.exIds.filter((x) => x !== id) : [...b.exIds, id];
+    render(); return;
+  }
+  if (target.dataset.builderMove) {
+    const b = uiState.builder; if (!b) return;
+    const i = Number(target.dataset.builderMove); const j = i + Number(target.dataset.dir);
+    if (j >= 0 && j < b.exIds.length) [b.exIds[i], b.exIds[j]] = [b.exIds[j], b.exIds[i]];
+    render(); return;
+  }
+  if (target.dataset.builderSave) {
+    const b = uiState.builder; if (!b?.exIds.length) return;
+    const t = saveTemplate(state, document.getElementById('builder-name')?.value || b.name, b.exIds, b.editingId);
+    uiState.builder = null;
+    persist(); showToast(`Saved <strong>${t.name}</strong> to My Workouts!`, 'emerald'); render(); return;
+  }
+  if (target.dataset.builderStart) {
+    const b = uiState.builder; if (!b?.exIds.length) return;
+    startSession(state, b.exIds, (document.getElementById('builder-name')?.value || b.name || 'Custom Workout').replace(/[<>"'`&]/g, '').slice(0, 40));
+    uiState.builder = null; uiState.lastSetFeedback = '';
+    persist(); render({ resetMainScroll: true }); return;
+  }
+  if (target.dataset.startTemplate) {
+    const t = (state.templates || []).find((x) => x.id === target.dataset.startTemplate);
+    if (t) { startSession(state, t.exIds, t.name); uiState.lastSetFeedback = ''; persist(); render({ resetMainScroll: true }); }
+    return;
+  }
+  if (target.dataset.editTemplate) {
+    const t = (state.templates || []).find((x) => x.id === target.dataset.editTemplate);
+    if (t) { uiState.builder = { name: t.name, exIds: [...t.exIds], editingId: t.id }; render({ resetMainScroll: true }); }
+    return;
+  }
+  if (target.dataset.deleteTemplate) {
+    const t = (state.templates || []).find((x) => x.id === target.dataset.deleteTemplate);
+    if (t && confirm(`Delete "${t.name}"?`)) { deleteTemplate(state, t.id); persist(); render(); }
+    return;
+  }
+  if (target.dataset.sessionSelect) { state.session.activeIdx = Number(target.dataset.sessionSelect); persist(); render(); return; }
+  if (target.dataset.sessionRemove) { removeExerciseFromSession(state, Number(target.dataset.sessionRemove)); persist(); render(); return; }
+  if (target.dataset.sessionAddset) { const it = state.session?.items[state.session.activeIdx]; if (it) it.targetSets += 1; persist(); render(); return; }
+  if (target.id === 'btn-session-add') {
+    const id = document.getElementById('session-add-ex')?.value;
+    if (id) { addExerciseToSession(state, id); persist(); render(); }
+    return;
+  }
+  if (target.dataset.baselineSave) {
+    setBaseline(state, target.dataset.baselineSave, {
+      weight: Number(document.getElementById('bl-weight')?.value) || 0,
+      reps: Number(document.getElementById('bl-reps')?.value) || 0,
+    });
+    uiState.ss = {};
+    persist(); showToast('Starting point saved — your targets are set!', 'emerald'); render(); return;
+  }
+  if (target.dataset.baselineSkip) {
+    setBaseline(state, target.dataset.baselineSkip, { skipped: true });
+    persist(); showToast('Got it — log your first set and the app will calibrate from it.', 'gold'); render(); return;
+  }
+  if (target.id === 'btn-session-log') {
+    const sess = state.session; if (!sess) return;
+    const item = sess.items[sess.activeIdx];
+    const ex = item ? getExerciseById(state, item.exId) : null;
+    if (!ex) return;
+    const weight = Number(document.getElementById('ss-weight')?.value) || 0;
+    const reps = Number(document.getElementById('ss-reps')?.value) || 0;
+    const minutes = Number(document.getElementById('ss-mins')?.value) || 0;
+    if ((ex.category !== 'cardio' && reps <= 0) || (ex.category === 'cardio' && minutes <= 0)) { showToast('Enter your reps first.', 'gold'); return; }
+    const setNo = item.sets.length + 1;
+    const out = logSessionSet(state, { weight, reps, minutes });
+    if (!out.ok) { showToast(out.msg || 'Could not log set.', 'gold'); return; }
+    persist();
+    if (state.preferences.restAutoStart) {
+      const sec = state.preferences.smartRest !== false ? getRecommendedRestSec(ex, reps || 8) : (ex.category === 'cardio' ? 0 : (state.preferences.restTimerSec || 90));
+      if (sec > 0) startRestTimer(sec);
+    }
+    const haulTxt = describeHaul(out.haul);
+    const kill = out.res.combatEvents.find((ev) => ev.type === 'encounter_clear');
+    uiState.lastSetFeedback = `Set ${setNo}: ⚔ ${out.dmg} dmg · +${out.res.xpResult.granted} XP${out.res.isPR ? ' · 🏆 <strong>PR!</strong>' : out.hit ? ' · 🎯 target hit' : ''}${haulTxt ? ` · ⛏ ${haulTxt}` : ''}${kill ? ` · 💀 Defeated <strong>${kill.clearedName}</strong>!` : ''}`;
+    if (out.res.isPR) showToast(`🏆 <strong>NEW PR!</strong> ${out.res.summaryText}`, 'legendary');
+    if (out.haul?.petDropped) showToast(`🐾 <strong>PET FOUND!</strong> ${out.haul.petDropped.name}`, 'legendary');
+    if (out.haul?.stoppedReason && !out.haul.completed) announceIdleStop(out.haul.professionName || 'Profession', out.haul.stoppedReason);
+    announceSetResult(out.res);
+    render(); return;
+  }
+  if (target.id === 'btn-session-undo') {
+    if (undoLastSessionSet(state)) { uiState.ss = {}; persist(); showToast('Removed the last set from your log (rewards already earned stay).', 'gold'); render(); }
+    return;
+  }
+  if (target.id === 'btn-session-finish') {
+    const sess = state.session; if (!sess) return;
+    const pending = sess.items.reduce((a, it) => a + Math.max(0, it.targetSets - it.sets.length), 0);
+    if (pending > 0 && !confirm(`${pending} planned set${pending > 1 ? 's' : ''} left. Finish anyway?`)) return;
+    const res = finishSession(state);
+    uiState.restTimer.running = false;
+    uiState.lastSetFeedback = '';
+    persist();
+    if (res?.record) {
+      showModal(`Workout Complete: ${res.record.name}!`, renderSessionSummaryHtml(state, res.record));
+      if (res.xpRes?.leveledUp) showToast(`🌟 <strong>DING! LEVEL ${res.xpRes.newLevel}!</strong>`, 'legendary');
+    } else showToast('Workout closed (no sets logged).', 'gold');
+    render({ resetMainScroll: true }); return;
+  }
+  if (target.id === 'btn-session-discard') {
+    if (confirm('Discard this workout? Sets already logged stay in your history.')) { discardSession(state); uiState.lastSetFeedback = ''; persist(); render({ resetMainScroll: true }); }
+    return;
+  }
+
+  // --- JOURNAL, BODY WEIGHT & PHOTOS ---
+  if (target.dataset.journalPeriod) { uiState.journalPeriod = target.dataset.journalPeriod; uiState.journalOffset = 0; render(); return; }
+  if (target.dataset.journalShift) { uiState.journalOffset = Math.min(0, (uiState.journalOffset || 0) + Number(target.dataset.journalShift)); render(); return; }
+  if (target.id === 'btn-save-bodyweight') {
+    const v = document.getElementById('input-bodyweight')?.value;
+    if (addBodyWeight(state, v)) { persist(); showToast(`Logged ${Number(v)} lbs ⚖`, 'emerald'); render(); }
+    else showToast('Enter a weight between 50 and 800 lbs.', 'gold');
+    return;
+  }
+  if (target.dataset.photoDelete) {
+    if (confirm('Delete this photo?')) deletePhoto(target.dataset.photoDelete).then(() => hydratePhotos());
+    return;
+  }
+
+  // --- NOTIFICATIONS & REMINDERS ---
+  if (target.id === 'btn-enable-alerts') {
+    requestNotificationPermission().then((p) => { showToast(p === 'granted' ? 'Notifications enabled ✓' : 'Notifications not allowed (check phone settings).', p === 'granted' ? 'emerald' : 'gold'); render(); });
+    return;
+  }
+  if (target.id === 'btn-enable-reminders') {
+    subscribeForReminders()
+      .then((json) => { uiState.pushSubJson = json; mirrorStatusForReminders(state); showToast('Reminder subscription created — copy it into GitHub (steps below).', 'emerald'); render(); })
+      .catch((err) => showToast(String(err.message || err), 'gold'));
+    return;
+  }
+  if (target.id === 'btn-copy-sub') {
+    const txt = uiState.pushSubJson || '';
+    (navigator.clipboard?.writeText(txt) || Promise.reject()).then(() => showToast('Copied!', 'emerald')).catch(() => {
+      const ta = document.getElementById('push-sub-text'); if (ta) { ta.select(); document.execCommand?.('copy'); showToast('Copied!', 'emerald'); }
+    });
+    return;
+  }
+
   // --- STEPPERS & PLATE CALC ---
   if (target.dataset.stepInput) {
     const inp = document.getElementById(target.dataset.stepInput);
     if (inp) {
       const step = Number(target.dataset.step) || 1;
-      const min = Number(inp.min) || 1;
+      const min = inp.min !== '' ? Number(inp.min) : 1;
       const nextVal = Math.max(min, (Number(inp.value) || 0) + step);
       inp.value = nextVal;
+      if (inp.id === 'ss-weight') uiState.ss.weight = nextVal;
+      if (inp.id === 'ss-reps') uiState.ss.reps = nextVal;
+      if (inp.id === 'ss-mins') uiState.ss.minutes = nextVal;
       if (inp.id === 'dash-weight') { uiState.loggerWeight = nextVal; refreshPlateCalcLive(); }
       if (inp.id === 'dash-reps') uiState.loggerReps = nextVal;
       if (inp.id === 'dash-mins') uiState.loggerMinutes = nextVal;
@@ -1019,6 +1269,18 @@ appEl.addEventListener('change', (e) => {
   }
   if (t.id === 'dash-ex-select') { uiState.loggerExerciseId = t.value; uiState.loggerLastExId = null; render(); return; }
   if (t.id === 'dash-empower-prof') { state.preferences.selectedEmpowerProf = t.value; persist(); return; }
+  if (t.id === 'chk-builder-all') { uiState.builderAllEquip = Boolean(t.checked); render(); return; }
+  if (t.id === 'builder-name' && uiState.builder) { uiState.builder.name = t.value; return; }
+  if (t.id === 'input-weekly-goal') { state.preferences.weeklyGoal = Math.max(1, Math.min(7, Number(t.value) || 4)); persist(); render(); return; }
+  if (t.id === 'chk-notify-idle') { state.preferences.notifyIdle = Boolean(t.checked); persist(); return; }
+  if (t.id === 'input-photo' && t.files?.[0]) {
+    const lastW = (state.body?.weights || []).slice(-1)[0];
+    addPhoto(t.files[0], { weightLbs: lastW && Date.now() - lastW.date < 3 * 86400000 ? lastW.lbs : null })
+      .then(() => { showToast('📸 Photo saved to your timeline!', 'emerald'); hydratePhotos(); })
+      .catch(() => showToast('Could not save that photo.', 'gold'));
+    t.value = '';
+    return;
+  }
   if (t.id === 'chk-smart-rest') { state.preferences.smartRest = Boolean(t.checked); persist(); render(); return; }
   if (t.id === 'progress-ex-select') { uiState.progressExId = t.value; render(); return; }
   if (t.id === 'chk-rest-autostart') { state.preferences.restAutoStart = Boolean(t.checked); persist(); return; }
@@ -1056,6 +1318,9 @@ appEl.addEventListener('input', (e) => {
     if (t.dataset.obBase) onboardingDraft.baselines[t.dataset.obBase] = Number(t.value) || 0;
     return;
   }
+  if (t.id === 'ss-weight') uiState.ss.weight = Number(t.value) || 0;
+  if (t.id === 'ss-reps') uiState.ss.reps = Number(t.value) || 0;
+  if (t.id === 'ss-mins') uiState.ss.minutes = Number(t.value) || 0;
   if (t.id === 'dash-weight') { uiState.loggerWeight = Number(t.value) || 0; refreshPlateCalcLive(); }
   if (t.id === 'dash-reps') uiState.loggerReps = Number(t.value) || 0;
   if (t.id === 'dash-mins') uiState.loggerMinutes = Number(t.value) || 0;
@@ -1064,7 +1329,7 @@ appEl.addEventListener('input', (e) => {
 // Save immediately when the phone backgrounds/locks the app (mobile browsers may kill it without warning)
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
-    if (state.onboarded) persist();
+    if (state.onboarded) { persist(); mirrorStatusForReminders(state); }
   } else if (state.onboarded) {
     processOfflineCatchup();
     render();
@@ -1076,5 +1341,7 @@ window.addEventListener('pagehide', () => { if (state.onboarded) persist(); });
 try { navigator.storage?.persist?.(); } catch { /* ignore */ }
 
 // Boot!
+currentSubscriptionJson().then((j) => { if (j) uiState.pushSubJson = j; });
+if (state.onboarded) mirrorStatusForReminders(state);
 processOfflineCatchup();
 render({ resetMainScroll: true });
