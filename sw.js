@@ -1,7 +1,7 @@
 // World of Workout — Offline-First PWA Service Worker
 // Network-first for app code (fresh updates), cache fallback for offline gym use; runtime-caches icons & fonts.
 
-const CACHE_NAME = 'world-of-workout-v6';
+const CACHE_NAME = 'world-of-workout-v7';
 
 const CORE_ASSETS = [
   './',

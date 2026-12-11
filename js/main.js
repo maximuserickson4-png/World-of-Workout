@@ -62,7 +62,7 @@ import { renderCollectionsView } from './ui/collectionsView.js';
 import { renderWorkoutView, renderSessionSummaryHtml, formatElapsed } from './ui/workoutView.js';
 import { renderJournalView } from './ui/journalView.js';
 import {
-  suggestWorkout, startSession, addExerciseToSession, removeExerciseFromSession, setBaseline,
+  suggestWorkout, startSession, toggleCircuit, currentRound, ensureSeedTemplates, addExerciseToSession, removeExerciseFromSession, setBaseline,
   logSessionSet, undoLastSessionSet, finishSession, discardSession, saveTemplate, deleteTemplate, describeHaul,
 } from './engine/session.js';
 import { addBodyWeight } from './engine/stats.js';
@@ -75,6 +75,7 @@ const modalRoot = document.getElementById('modal-root');
 const tooltipEl = document.getElementById('wow-tooltip');
 
 let state = loadState();
+ensureSeedTemplates(state);
 let saveFailWarned = false;
 let lastMirrorAt = 0;
 function persist() {
@@ -719,16 +720,17 @@ appEl.addEventListener('click', (e) => {
   // --- WORKOUT SESSIONS ---
   if (target.dataset.startSuggested) {
     const sug = suggestWorkout(state);
-    startSession(state, sug.exIds, sug.name);
+    startSession(state, sug.exIds, sug.name, { circuit: true, rounds: 3 });
     uiState.lastSetFeedback = '';
     persist(); render({ resetMainScroll: true }); return;
   }
   if (target.dataset.customizeSuggested) {
     const sug = suggestWorkout(state);
-    uiState.builder = { name: 'My Custom Workout', exIds: [...sug.exIds], editingId: null };
+    uiState.builder = { name: 'My Custom Workout', exIds: [...sug.exIds], editingId: null, circuit: true };
     render({ resetMainScroll: true }); return;
   }
-  if (target.dataset.builderNew) { uiState.builder = { name: '', exIds: [], editingId: null }; render({ resetMainScroll: true }); return; }
+  if (target.id === 'btn-session-circuit') { toggleCircuit(state); persist(); render(); return; }
+  if (target.dataset.builderNew) { uiState.builder = { name: '', exIds: [], editingId: null, circuit: true }; render({ resetMainScroll: true }); return; }
   if (target.dataset.builderClose) { uiState.builder = null; render(); return; }
   if (target.dataset.builderToggle) {
     const b = uiState.builder; if (!b) return;
@@ -744,24 +746,24 @@ appEl.addEventListener('click', (e) => {
   }
   if (target.dataset.builderSave) {
     const b = uiState.builder; if (!b?.exIds.length) return;
-    const t = saveTemplate(state, document.getElementById('builder-name')?.value || b.name, b.exIds, b.editingId);
+    const t = saveTemplate(state, document.getElementById('builder-name')?.value || b.name, b.exIds, b.editingId, b.circuit);
     uiState.builder = null;
     persist(); showToast(`Saved <strong>${t.name}</strong> to My Workouts!`, 'emerald'); render(); return;
   }
   if (target.dataset.builderStart) {
     const b = uiState.builder; if (!b?.exIds.length) return;
-    startSession(state, b.exIds, (document.getElementById('builder-name')?.value || b.name || 'Custom Workout').replace(/[<>"'`&]/g, '').slice(0, 40));
+    startSession(state, b.exIds, (document.getElementById('builder-name')?.value || b.name || 'Custom Workout').replace(/[<>"'`&]/g, '').slice(0, 40), { circuit: b.circuit, rounds: 3 });
     uiState.builder = null; uiState.lastSetFeedback = '';
     persist(); render({ resetMainScroll: true }); return;
   }
   if (target.dataset.startTemplate) {
     const t = (state.templates || []).find((x) => x.id === target.dataset.startTemplate);
-    if (t) { startSession(state, t.exIds, t.name); uiState.lastSetFeedback = ''; persist(); render({ resetMainScroll: true }); }
+    if (t) { startSession(state, t.exIds, t.name, { circuit: t.circuit, rounds: t.rounds || 3, notes: t.notes || {} }); uiState.lastSetFeedback = ''; persist(); render({ resetMainScroll: true }); }
     return;
   }
   if (target.dataset.editTemplate) {
     const t = (state.templates || []).find((x) => x.id === target.dataset.editTemplate);
-    if (t) { uiState.builder = { name: t.name, exIds: [...t.exIds], editingId: t.id }; render({ resetMainScroll: true }); }
+    if (t) { uiState.builder = { name: t.name, exIds: [...t.exIds], editingId: t.id, circuit: Boolean(t.circuit) }; render({ resetMainScroll: true }); }
     return;
   }
   if (target.dataset.deleteTemplate) {
@@ -803,9 +805,18 @@ appEl.addEventListener('click', (e) => {
     if (!out.ok) { showToast(out.msg || 'Could not log set.', 'gold'); return; }
     persist();
     if (state.preferences.restAutoStart) {
-      const sec = state.preferences.smartRest !== false ? getRecommendedRestSec(ex, reps || 8) : (ex.category === 'cardio' ? 0 : (state.preferences.restTimerSec || 90));
-      if (sec > 0) startRestTimer(sec);
+      if (state.session?.circuit) {
+        // Circuit: go straight to the next exercise; rest only between rounds
+        if (out.roundEnd && !out.allDone) {
+          startRestTimer(state.preferences.circuitRestSec || 120);
+          showToast(`Round ${currentRound(state.session)} next — rest up!`, 'emerald');
+        }
+      } else {
+        const sec = state.preferences.smartRest !== false ? getRecommendedRestSec(ex, reps || 8) : (ex.category === 'cardio' ? 0 : (state.preferences.restTimerSec || 90));
+        if (sec > 0) startRestTimer(sec);
+      }
     }
+    if (out.allDone) showToast('All sets done — tap <strong>Finish ✓</strong> for your loot chest!', 'gold');
     const haulTxt = describeHaul(out.haul);
     const kill = out.res.combatEvents.find((ev) => ev.type === 'encounter_clear');
     uiState.lastSetFeedback = `Set ${setNo}: ⚔ ${out.dmg} dmg · +${out.res.xpResult.granted} XP${out.res.isPR ? ' · 🏆 <strong>PR!</strong>' : out.hit ? ' · 🎯 target hit' : ''}${haulTxt ? ` · ⛏ ${haulTxt}` : ''}${kill ? ` · 💀 Defeated <strong>${kill.clearedName}</strong>!` : ''}`;
@@ -1269,6 +1280,7 @@ appEl.addEventListener('change', (e) => {
   }
   if (t.id === 'dash-ex-select') { uiState.loggerExerciseId = t.value; uiState.loggerLastExId = null; render(); return; }
   if (t.id === 'dash-empower-prof') { state.preferences.selectedEmpowerProf = t.value; persist(); return; }
+  if (t.id === 'chk-builder-circuit' && uiState.builder) { uiState.builder.circuit = Boolean(t.checked); return; }
   if (t.id === 'chk-builder-all') { uiState.builderAllEquip = Boolean(t.checked); render(); return; }
   if (t.id === 'builder-name' && uiState.builder) { uiState.builder.name = t.value; return; }
   if (t.id === 'input-weekly-goal') { state.preferences.weeklyGoal = Math.max(1, Math.min(7, Number(t.value) || 4)); persist(); render(); return; }
@@ -1302,7 +1314,7 @@ appEl.addEventListener('change', (e) => {
         const parsed = JSON.parse(String(reader.result));
         if (!parsed.character || !parsed.wave) throw new Error('Invalid save');
         localStorage.setItem('world_of_workout_save_v1', JSON.stringify(parsed));
-        state = loadState();
+        state = loadState(); ensureSeedTemplates(state);
         showToast('Save imported successfully!', 'emerald');
         render({ resetMainScroll: true });
       } catch { showToast('Could not import save — invalid JSON.', 'gold'); }

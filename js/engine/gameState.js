@@ -17,6 +17,10 @@ import { WAVE_PHASES, getMaxWaveWeekForLevel, buildInitialLiftWave, rollLiftToNe
 import { getTodayKey, getDailyQuestXpCap, generateDailyQuests } from './quests.js';
 import { recordExerciseSessionSet, isDoubleProgressionExercise, getBaseline } from './progression.js';
 
+// session.js imports this module, so it registers its template seeding here (avoids a circular import)
+let ensureSeedTemplatesHook = null;
+export function registerSeedTemplatesHook(fn) { ensureSeedTemplatesHook = fn; }
+
 export const SAVE_KEY = 'world_of_workout_save_v1';
 export const BACKUP_KEY = 'world_of_workout_backup_v1';
 export const WORKOUT_HISTORY_MAX = 1500;
@@ -380,6 +384,7 @@ export function loadState() {
     merged.bank.tabs = merged.bank.tabs.map((t, i) => sanitizeText(t, 22) || DEFAULT_BANK_TABS[i]);
 
     ensureIdleDay(merged);
+    ensureSeedTemplatesHook?.(merged);
     ensureDailyReset(merged);
     evaluateAchievements(merged);
     return merged;

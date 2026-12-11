@@ -5,7 +5,7 @@ import { ITEMS } from '../data/items.js';
 import { getDungeon, getActiveRaidBoss } from '../data/dungeons.js';
 import { isFightingRaid } from '../engine/gameState.js';
 import { needsBaselinePrompt } from '../engine/progression.js';
-import { suggestWorkout, getSetTarget, summarizeSession, ladderStepName } from '../engine/session.js';
+import { suggestWorkout, getSetTarget, summarizeSession, ladderStepName, currentRound } from '../engine/session.js';
 import { weeklyGoalStatus, recentDays } from '../engine/stats.js';
 import { formatRestClock } from './dashboard.js';
 import { icon } from './icons.js';
@@ -81,6 +81,7 @@ function renderExercisePicker(state, uiState) {
         </div>`}
       <div class="row-between mt-1">
         <div class="field-label" style="margin:0">Add exercises</div>
+        <label class="row text-xs text-muted" style="gap:5px"><input type="checkbox" id="chk-builder-circuit" ${b.circuit ? 'checked' : ''}/> 🔁 Run as a circuit (all exercises in a row × 3 rounds)</label>
         <label class="row text-xs text-muted" style="gap:5px"><input type="checkbox" id="chk-builder-all" ${uiState.builderAllEquip ? 'checked' : ''}/> Show all equipment</label>
       </div>
       ${GROUP_ORDER.filter((g) => groups[g]?.length).map((g) => `
@@ -138,7 +139,7 @@ function renderStartScreen(state, uiState) {
         <div class="subcard stack-sm">
           <div class="row-between">
             <div class="fw-700 text-gold">${t.name}</div>
-            <span class="text-xs text-dim">${t.exIds.length} exercises</span>
+            <span class="text-xs text-dim">${t.circuit ? `🔁 Circuit × ${t.rounds || 3}` : `${t.exIds.length} exercises`}</span>
           </div>
           <div class="text-xs text-muted">${t.exIds.map((id) => { const ex = getExerciseById(state, id); return ex ? exLabel(state, ex) : null; }).filter(Boolean).join(' · ')}</div>
           <div class="row-wrap">
@@ -305,6 +306,10 @@ function renderActiveSession(state, uiState) {
         <div class="bar-label-row"><span>${icon(fightRaid ? 'skull' : 'sword', 12)} ${fightRaid ? boss.name : enc.name}</span><span>${hpCur.toLocaleString()} / ${hpMax.toLocaleString()} HP</span></div>
         <div class="bar-wrap"><div class="bar-fill ${fightRaid ? 'violet' : 'crimson'}" style="width:${hpPct}%"></div></div>
       </div>
+      <div class="row-between mt-1">
+        <span class="text-sm fw-700 ${s.circuit ? 'text-gold' : 'text-muted'}">${s.circuit ? `🔁 Round ${currentRound(s)} of ${s.rounds || 3}` : 'Straight sets'}</span>
+        <button class="btn btn-xs" id="btn-session-circuit">${s.circuit ? 'Switch to straight sets' : 'Switch to circuit'}</button>
+      </div>
       ${uiState.lastSetFeedback ? `<div class="text-xs mt-1 set-feedback">${uiState.lastSetFeedback}</div>` : ''}
     </div>
 
@@ -323,7 +328,8 @@ function renderActiveSession(state, uiState) {
       ${ex ? `<div class="row-between">
         <div class="panel-title">${icon('dumbbell', 18)} ${exLabel(state, ex)}</div>
         ${item.sets.length === 0 ? `<button class="btn btn-xs" data-session-remove="${s.activeIdx}" aria-label="Remove exercise">✕</button>` : ''}
-      </div>` : ''}
+      </div>
+      ${item.note ? `<div class="text-xs text-gold">📝 ${item.note}</div>` : ''}` : ''}
       ${card}
       ${renderRestTimerCompact(state, uiState)}
     </div>

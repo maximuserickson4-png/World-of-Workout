@@ -7,7 +7,7 @@ import { PROFESSIONS } from '../data/professions.js';
 import { getLiftWaveTarget, buildInitialLiftWave, estimate1RM } from './wave.js';
 import { getScienceOverloadPlan, isDoubleProgressionExercise } from './progression.js';
 import { getTodayKey } from './quests.js';
-import { logWorkoutEntry, grantSetHaul, awardCharXp, addItem } from './gameState.js';
+import { logWorkoutEntry, grantSetHaul, awardCharXp, addItem, registerSeedTemplatesHook } from './gameState.js';
 
 export const SESSION_HISTORY_MAX = 500;
 
@@ -16,6 +16,43 @@ export const MY_ROUTINE_IDS = [
   'db_ohp_standing', 'db_tricep_ext', 'db_curl', 'pushup_ladder',
   'db_row_2arm', 'db_rdl', 'goblet_squat', 'dead_bug', 'plank_hold',
 ];
+
+// 20–25 minute full-body rotation (dumbbells + bodyweight only). Run as circuits: every exercise
+// once in a row, rest, repeat for 3 rounds.
+export const SEED_TEMPLATES = [
+  {
+    id: 't_full_a', name: 'Full Body A — Press & Squat', circuit: true, rounds: 3,
+    exIds: ['goblet_squat', 'db_ohp_standing', 'db_rdl', 'pushup_ladder', 'db_curl', 'dead_bug'],
+    notes: { pushup_ladder: 'Stop 1–2 reps before failure', dead_bug: '10 per side' },
+  },
+  {
+    id: 't_full_b', name: 'Full Body B — Row & Lunge', circuit: true, rounds: 3,
+    exIds: ['db_split_squat', 'db_row_2arm', 'db_rdl', 'pushup_ladder', 'db_lateral_raise', 'db_tricep_ext', 'side_plank'],
+    notes: { db_split_squat: 'Reps are per leg', db_rdl: 'A bit lighter · 3-second lowering', pushup_ladder: 'Stop 1–2 reps before failure', side_plank: 'Time per side' },
+  },
+  {
+    id: 't_full_c', name: 'Full Body C — Heavy Day', circuit: true, rounds: 3,
+    exIds: ['goblet_squat', 'db_row', 'db_ohp_standing', 'db_rdl', 'hammer_curl', 'pushup_ladder', 'db_russian_twist'],
+    notes: { goblet_squat: '2-second pause at the bottom', db_row: 'Reps are per arm', pushup_ladder: 'Stop 1–2 reps before failure' },
+  },
+];
+
+// Add the seeded templates once (a template the player deletes stays deleted)
+export function ensureSeedTemplates(state) {
+  if (!Array.isArray(state.templates)) state.templates = [];
+  const seeded = new Set(state.preferences.seededTemplates || []);
+  for (const t of SEED_TEMPLATES) {
+    if (seeded.has(t.id)) continue;
+    if (!state.templates.some((x) => x.id === t.id)) state.templates.unshift(JSON.parse(JSON.stringify(t)));
+    seeded.add(t.id);
+  }
+  // Keep A, B, C first and in order
+  const order = SEED_TEMPLATES.map((t) => t.id);
+  state.templates.sort((a, b) => (order.includes(a.id) ? order.indexOf(a.id) : 99) - (order.includes(b.id) ? order.indexOf(b.id) : 99));
+  state.preferences.seededTemplates = [...seeded];
+}
+
+registerSeedTemplatesHook(ensureSeedTemplates);
 
 // Slots for the suggested workout, in order. First available candidate wins.
 const SUGGEST_SLOTS = [
@@ -78,17 +115,19 @@ export function getSetTarget(state, ex) {
   return { minutes: plan.recommendedMinutes, note: plan.headline, last: plan.lastSummary };
 }
 
-export function startSession(state, exIds, name = 'Workout') {
+export function startSession(state, exIds, name = 'Workout', { circuit = false, rounds = 3, notes = {} } = {}) {
   const items = exIds
     .map((id) => getExerciseById(state, id))
     .filter(Boolean)
-    .map((ex) => ({ exId: ex.id, targetSets: ex.category === 'cardio' ? 1 : 3, sets: [] }));
+    .map((ex) => ({ exId: ex.id, targetSets: ex.category === 'cardio' ? 1 : (circuit ? rounds : 3), sets: [], note: notes[ex.id] || '' }));
   state.session = {
     id: `s_${Date.now()}`,
     name,
     startedAt: Date.now(),
     items,
     activeIdx: 0,
+    circuit: Boolean(circuit),
+    rounds,
     totals: { xp: 0, dmg: 0, prs: 0, haul: {}, profXp: 0 },
   };
   return state.session;
@@ -156,12 +195,24 @@ export function logSessionSet(state, { weight = 0, reps = 0, minutes = 0 }) {
     for (const [id, q] of Object.entries(haul.itemsGained || {})) s.totals.haul[id] = (s.totals.haul[id] || 0) + q;
   }
 
-  // Auto-advance once the planned sets are done
-  if (item.sets.length >= item.targetSets) {
+  let roundEnd = false;
+  if (s.circuit) {
+    // Circuit: go to the next exercise that still has sets; rest only when the round wraps
+    const n = s.items.length;
+    let next = -1;
+    for (let k = 1; k <= n; k++) {
+      const j = (s.activeIdx + k) % n;
+      if (s.items[j].sets.length < s.items[j].targetSets) { next = j; break; }
+    }
+    roundEnd = next === -1 || next <= s.activeIdx;
+    if (next >= 0) s.activeIdx = next;
+  } else if (item.sets.length >= item.targetSets) {
+    // Straight sets: auto-advance once the planned sets are done
     const next = s.items.findIndex((it, i) => i > s.activeIdx && it.sets.length < it.targetSets);
     if (next >= 0) s.activeIdx = next;
   }
-  return { ok: true, res, haul, hit, dmg, ex };
+  const allDone = s.items.every((it) => it.sets.length >= it.targetSets);
+  return { ok: true, res, haul, hit, dmg, ex, roundEnd, allDone };
 }
 
 // Undo the last set of the active exercise (removes it from stats; rewards already earned stay).
@@ -239,18 +290,37 @@ export function finishSession(state) {
   return { record, xpRes };
 }
 
+export function currentRound(s) {
+  if (!s?.circuit || !s.items.length) return null;
+  const done = Math.min(...s.items.map((it) => it.sets.length));
+  return Math.min(s.rounds || 3, done + 1);
+}
+
+// Switch a live workout between circuit and straight sets
+export function toggleCircuit(state) {
+  const s = state.session;
+  if (!s) return;
+  s.circuit = !s.circuit;
+  s.rounds = s.rounds || 3;
+  if (s.circuit) {
+    for (const it of s.items) it.targetSets = Math.max(it.targetSets, it.sets.length, s.rounds);
+    const next = s.items.findIndex((it) => it.sets.length < it.targetSets);
+    if (next >= 0) s.activeIdx = next;
+  }
+}
+
 export function discardSession(state) {
   state.session = null;
 }
 
-export function saveTemplate(state, name, exIds, id = null) {
+export function saveTemplate(state, name, exIds, id = null, circuit = false) {
   if (!state.templates) state.templates = [];
   const clean = String(name || '').replace(/[<>"'`&]/g, '').trim().slice(0, 40) || 'My Workout';
   if (id) {
     const t = state.templates.find((x) => x.id === id);
-    if (t) { t.name = clean; t.exIds = [...exIds]; return t; }
+    if (t) { t.name = clean; t.exIds = [...exIds]; t.circuit = Boolean(circuit); t.rounds = t.rounds || 3; return t; }
   }
-  const t = { id: `t_${Date.now()}`, name: clean, exIds: [...exIds] };
+  const t = { id: `t_${Date.now()}`, name: clean, exIds: [...exIds], circuit: Boolean(circuit), rounds: 3 };
   state.templates.push(t);
   return t;
 }
